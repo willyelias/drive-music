@@ -1,0 +1,639 @@
+﻿<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+<!-- This site is hosted on Netlify. Anyone can build and deploy a site
+     like this one for free: https://netlify.new/?utm_campaign=loops&utm_source=ai-legible&utm_medium=owned&utm_content=comment&utm_id=f7284129-65d6-4df4-bec1-23c57559fada
+     Netlify hosting facts for this site: static/SSR served via Netlify Edge. -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Drive Music</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+    <!-- SDK Google Identity Services -->
+    <script src="https://accounts.google.com/gsi/client" async defer></script>
+    <style>
+        body { font-family: 'Inter', sans-serif; }
+        ::-webkit-scrollbar { width: 8px; }
+        ::-webkit-scrollbar-track { background: #1f2937; }
+        ::-webkit-scrollbar-thumb { background: #4b5563; border-radius: 10px; }
+        ::-webkit-scrollbar-thumb:hover { background: #6b7280; }
+        #authorize_button:disabled { background-color: #4b5563; cursor: not-allowed; transform: none; }
+        .breadcrumb-link { cursor: pointer; }
+        .context-menu { position: absolute; z-index: 50; width: 160px; background-color: #374151; border-radius: 8px; box-shadow: 0 10px 15px -3px rgba(0,0,0,0.1), 0 4px 6px -2px rgba(0,0,0,0.05); border: 1px solid #4b5563; }
+        .context-menu-item { display: block; width: 100%; padding: 10px 15px; text-align: left; font-size: 14px; color: #d1d5db; cursor: pointer; }
+        .context-menu-item:hover { background-color: #4b5563; }
+        .context-menu-item.disabled { opacity: 0.5; cursor: not-allowed; }
+        .control-btn.active { color: #818cf8; }
+        .file-item.unsupported { opacity: 0.6; }
+        .file-item.unsupported .file-item-clickable { cursor: not-allowed; }
+        .file-item.supported .file-item-clickable { cursor: pointer; }
+    </style>
+</head>
+<body class="bg-gray-900 text-white antialiased">
+
+    <div id="app-container" class="min-h-screen flex flex-col">
+        <!-- Header -->
+        <header id="main-header" class="p-4 shadow-lg bg-gray-800/50 backdrop-blur-sm sticky top-0 z-10 flex justify-between items-center">
+            <h1 class="text-2xl font-bold text-indigo-400">Drive Music</h1>
+            <div class="flex items-center gap-2">
+                <button id="sign-out-button" class="hidden bg-red-600 hover:bg-red-700 text-white font-semibold py-2 px-4 rounded-full transition text-sm">Sair</button>
+                <button id="toggle-view-button" class="hidden bg-gray-700 hover:bg-gray-600 text-white font-semibold py-2 px-4 rounded-full transition text-sm flex items-center gap-2">
+                    <svg id="browser-icon" xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor"><path d="M2 6a2 2 0 012-2h5l2 2h5a2 2 0 012 2v6a2 2 0 01-2 2H4a2 2 0 01-2-2V6z" /></svg>
+                    <svg id="queue-icon" xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 hidden" viewBox="0 0 20 20" fill="currentColor"><path d="M3 4a1 1 0 011-1h12a1 1 0 011 1v2a1 1 0 01-1 1H4a1 1 0 01-1-1V4zM3 10a1 1 0 011-1h12a1 1 0 011 1v2a1 1 0 01-1 1H4a1 1 0 01-1-1v-2zM3 16a1 1 0 011-1h12a1 1 0 011 1v2a1 1 0 01-1 1H4a1 1 0 01-1-1v-2z" /></svg>
+                    <span id="toggle-view-text">Fila</span>
+                </button>
+            </div>
+        </header>
+
+        <!-- Login Screen -->
+        <div id="login-screen" class="flex-grow flex flex-col items-center justify-center p-8 text-center">
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-24 w-24 text-indigo-500 mb-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M9 19V6l12-3v13M9 19c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zm12-3c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zM9 6l12-3" /></svg>
+            <h2 class="text-3xl font-bold mb-2">Suas músicas, direto do Drive.</h2>
+            <p class="text-gray-400 mb-8 max-w-md">Conecte sua conta Google para ouvir as músicas armazenadas no seu Google Drive com segurança.</p>
+            <button id="authorize_button" disabled class="bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-3 px-8 rounded-full transition-transform transform hover:scale-105 shadow-lg flex items-center space-x-2"><svg id="button-spinner" class="animate-spin h-5 w-5 mr-3" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg><span id="button-text">Carregando...</span></button>
+        </div>
+
+        <!-- Browser View -->
+        <main id="browser-view" class="hidden flex-grow flex flex-col p-4 md:p-6 pb-32">
+            <div id="breadcrumb-nav" class="mb-4 text-gray-400 text-sm"></div>
+            <div id="folder-actions" class="hidden mb-4"><button id="play-all-shuffled-button" class="bg-indigo-600 hover:bg-indigo-700 text-white font-semibold py-2 px-4 rounded-full transition text-sm flex items-center gap-2"><svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z" clip-rule="evenodd" /></svg>Tocar em Ordem Aleatória</button></div>
+            <div id="loader" class="flex-grow flex flex-col items-center justify-center"><svg class="animate-spin h-10 w-10 text-indigo-400" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg><p class="mt-4 text-gray-400">Buscando seus arquivos...</p></div>
+            <ul id="file-list" class="hidden space-y-2"></ul>
+            <div id="empty-folder" class="hidden flex-grow flex flex-col items-center justify-center text-center"><svg xmlns="http://www.w3.org/2000/svg" class="h-16 w-16 text-gray-500 mb-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z" /></svg><h3 class="text-xl font-semibold">Esta pasta está vazia</h3><p class="text-gray-400 mt-2">Não há pastas ou arquivos de música aqui.</p></div>
+        </main>
+
+        <!-- Queue View -->
+        <div id="queue-view" class="hidden flex-grow flex flex-col p-4 md:p-6 pb-32">
+             <h2 class="text-xl font-bold mb-4">Fila de Reprodução</h2>
+             <div id="queue-container" class="space-y-4"><div><h3 class="text-sm font-semibold text-gray-400 mb-2">TOCANDO AGORA</h3><ul id="now-playing-list"></ul></div><div><h3 class="text-sm font-semibold text-gray-400 my-2">PRÓXIMAS</h3><ul id="up-next-list" class="space-y-2"></ul></div></div>
+             <div id="empty-queue" class="hidden flex-grow flex flex-col items-center justify-center text-center"><svg xmlns="http://www.w3.org/2000/svg" class="h-16 w-16 text-gray-500 mb-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16" /></svg><h3 class="text-xl font-semibold">Fila vazia</h3><p class="text-gray-400 mt-2">Adicione músicas para começar.</p></div>
+        </div>
+        
+        <!-- Mini Player -->
+        <footer id="player-controls" class="hidden fixed bottom-0 left-0 right-0 bg-gray-800/80 backdrop-blur-md border-t border-gray-700 p-3 shadow-2xl z-20">
+            <div class="max-w-4xl mx-auto flex items-center space-x-2">
+                <button id="expand-player-button" class="p-2 rounded-full hover:bg-gray-700 transition" title="Tela Cheia">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M14.707 12.707a1 1 0 01-1.414 0L10 9.414l-3.293 3.293a1 1 0 01-1.414-1.414l4-4a1 1 0 011.414 0l4 4a1 1 0 010 1.414z" clip-rule="evenodd" /></svg>
+                </button>
+                <div class="flex items-center space-x-3 flex-1 min-w-0">
+                    <div class="bg-gray-700 rounded-md w-12 h-12 flex items-center justify-center shrink-0"><svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M9 19V6l12-3v13M9 19c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zm12-3c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zM9 6l12-3" /></svg></div>
+                    <div><p id="current-track-title" class="font-semibold truncate">Nenhuma música tocando</p></div>
+                </div>
+                <div class="hidden md:flex items-center justify-center space-x-2">
+                    <button id="shuffle-button" class="control-btn p-2 rounded-full hover:bg-gray-700 transition" title="Modo Aleatório"><svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor"><path d="M10 3a1 1 0 01.707.293l3 3a1 1 0 01-1.414 1.414L10 5.414 7.707 7.707a1 1 0 01-1.414-1.414l3-3A1 1 0 0110 3zm-3.707 9.293a1 1 0 011.414 0L10 14.586l2.293-2.293a1 1 0 011.414 1.414l-3 3a1 1 0 01-1.414 0l-3-3a1 1 0 010-1.414z" /></svg></button>
+                    <button id="prev-button" class="p-2 rounded-full hover:bg-gray-700 transition" title="Anterior"><svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 19l-7-7 7-7m8 14l-7-7 7-7" /></svg></button>
+                </div>
+                <button id="play-pause-button" class="p-3 bg-indigo-600 rounded-full hover:bg-indigo-500 transition shadow-lg"><svg id="play-icon" xmlns="http://www.w3.org/2000/svg" class="h-7 w-7" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM9.555 7.168A1 1 0 008 8v4a1 1 0 001.555.832l3-2a1 1 0 000-1.664l-3-2z" clip-rule="evenodd" /></svg><svg id="pause-icon" xmlns="http://www.w3.org/2000/svg" class="h-7 w-7 hidden" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8 7a1 1 0 00-1 1v4a1 1 0 001 1h4a1 1 0 001-1V8a1 1 0 00-1-1H8z" clip-rule="evenodd" /></svg></button>
+                <div class="hidden md:flex items-center justify-center space-x-2">
+                    <button id="next-button" class="p-2 rounded-full hover:bg-gray-700 transition" title="Próxima"><svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 5l7 7-7 7M5 5l7 7-7 7" /></svg></button>
+                    <button id="repeat-button" class="control-btn p-2 rounded-full hover:bg-gray-700 transition" title="Repetir"><svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M4 2a1 1 0 00-1 1v2.101a7.002 7.002 0 0011.601 2.966a1 1 0 10-1.202-1.604A5.002 5.002 0 015 5.101V3a1 1 0 00-1-1zm11.601 8.033a1 1 0 10-1.202 1.604A5.002 5.002 0 0115 14.899V17a1 1 0 001 1h-2a1 1 0 000 2h2a3 3 0 003-3v-2.101a7.002 7.002 0 00-11.601-2.966 1 1 0 101.202-1.604A5.002 5.002 0 0115 14.899V13a1 1 0 00-1-1h-1a1 1 0 00-1 1v.033z" clip-rule="evenodd" /></svg></button>
+                </div>
+            </div>
+            <div class="md:hidden mt-2 flex items-center space-x-2"><span id="current-time-mobile" class="text-xs text-gray-400 w-10 text-center">0:00</span><input type="range" id="progress-bar-mobile" value="0" class="w-full h-1 bg-gray-600 rounded-lg appearance-none cursor-pointer range-sm" /><span id="total-time-mobile" class="text-xs text-gray-400 w-10 text-center">0:00</span></div>
+        </footer>
+        
+        <!-- Fullscreen Player -->
+        <div id="fullscreen-player-view" class="hidden fixed inset-0 bg-gray-900 z-40 flex flex-col p-4">
+            <button id="collapse-player-button" class="absolute top-4 right-4 p-2 rounded-full hover:bg-gray-700 transition" title="Minimizar">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" viewBox="0 0 20 20" fill="currentColor">
+                    <path fill-rule="evenodd" d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z" clip-rule="evenodd" />
+                </svg>
+            </button>
+            <div class="flex-grow flex flex-col md:flex-row gap-8 items-center justify-center">
+                <!-- Artwork -->
+                <div class="w-full md:w-1/3 flex justify-center p-8">
+                    <div class="w-64 h-64 md:w-80 md:h-80 bg-gray-800 rounded-2xl shadow-2xl flex items-center justify-center">
+                        <svg xmlns="http://www.w3.org/2000/svg" class="h-32 w-32 text-gray-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1"><path stroke-linecap="round" stroke-linejoin="round" d="M9 19V6l12-3v13M9 19c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zm12-3c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zM9 6l12-3" /></svg>
+                    </div>
+                </div>
+                <!-- Queue -->
+                <div class="w-full md:w-2/3 h-full flex flex-col">
+                    <h2 class="text-xl font-bold mb-4 shrink-0">Fila de Reprodução</h2>
+                    <div class="overflow-y-auto flex-grow">
+                        <div id="fullscreen-queue-container" class="space-y-4">
+                            <div><h3 class="text-sm font-semibold text-gray-400 mb-2">TOCANDO AGORA</h3><ul id="fullscreen-now-playing-list"></ul></div>
+                            <div><h3 class="text-sm font-semibold text-gray-400 my-2">PRÓXIMAS</h3><ul id="fullscreen-up-next-list" class="space-y-2"></ul></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+             <!-- Fullscreen Controls -->
+            <div class="shrink-0 pb-4">
+                <div class="max-w-2xl mx-auto flex flex-col items-center">
+                    <p id="fullscreen-track-title" class="text-2xl font-bold text-center mb-4">Nenhuma música</p>
+                    <div class="w-full flex items-center space-x-3 mb-4">
+                        <span id="fullscreen-current-time" class="text-xs text-gray-400 w-10 text-center">0:00</span>
+                        <input type="range" id="fullscreen-progress-bar" value="0" class="w-full h-1 bg-gray-600 rounded-lg appearance-none cursor-pointer range-sm" />
+                        <span id="fullscreen-total-time" class="text-xs text-gray-400 w-10 text-center">0:00</span>
+                    </div>
+                    <div class="flex items-center justify-center space-x-4 md:space-x-6">
+                        <button id="fullscreen-shuffle-button" class="control-btn p-2 rounded-full hover:bg-gray-700 transition" title="Modo Aleatório"><svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" viewBox="0 0 20 20" fill="currentColor"><path d="M10 3a1 1 0 01.707.293l3 3a1 1 0 01-1.414 1.414L10 5.414 7.707 7.707a1 1 0 01-1.414-1.414l3-3A1 1 0 0110 3zm-3.707 9.293a1 1 0 011.414 0L10 14.586l2.293-2.293a1 1 0 011.414 1.414l-3 3a1 1 0 01-1.414 0l-3-3a1 1 0 010-1.414z" /></svg></button>
+                        <button id="fullscreen-prev-button" class="p-2 rounded-full hover:bg-gray-700 transition" title="Anterior"><svg xmlns="http://www.w3.org/2000/svg" class="h-8 w-8" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 19l-7-7 7-7m8 14l-7-7 7-7" /></svg></button>
+                        <button id="fullscreen-play-pause-button" class="p-4 bg-indigo-600 rounded-full hover:bg-indigo-500 transition shadow-lg"><svg id="fullscreen-play-icon" xmlns="http://www.w3.org/2000/svg" class="h-8 w-8" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM9.555 7.168A1 1 0 008 8v4a1 1 0 001.555.832l3-2a1 1 0 000-1.664l-3-2z" clip-rule="evenodd" /></svg><svg id="fullscreen-pause-icon" xmlns="http://www.w3.org/2000/svg" class="h-8 w-8 hidden" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8 7a1 1 0 00-1 1v4a1 1 0 001 1h4a1 1 0 001-1V8a1 1 0 00-1-1H8z" clip-rule="evenodd" /></svg></button>
+                        <button id="fullscreen-next-button" class="p-2 rounded-full hover:bg-gray-700 transition" title="Próxima"><svg xmlns="http://www.w3.org/2000/svg" class="h-8 w-8" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 5l7 7-7 7M5 5l7 7-7 7" /></svg></button>
+                        <button id="fullscreen-repeat-button" class="control-btn p-2 rounded-full hover:bg-gray-700 transition" title="Repetir"><svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M4 2a1 1 0 00-1 1v2.101a7.002 7.002 0 0011.601 2.966a1 1 0 10-1.202-1.604A5.002 5.002 0 015 5.101V3a1 1 0 00-1-1zm11.601 8.033a1 1 0 10-1.202 1.604A5.002 5.002 0 0115 14.899V17a1 1 0 001 1h-2a1 1 0 000 2h2a3 3 0 003-3v-2.101a7.002 7.002 0 00-11.601-2.966 1 1 0 101.202-1.604A5.002 5.002 0 0115 14.899V13a1 1 0 00-1-1h-1a1 1 0 00-1 1v.033z" clip-rule="evenodd" /></svg></button>
+                    </div>
+                </div>
+            </div>
+        </div>
+        
+        <audio id="audio-player"></audio>
+        <div id="context-menu-container"></div>
+    </div>
+
+    <script>
+        // =========================================================================
+        // CONFIGURAÇÃO E LÓGICA DO APP
+        // =========================================================================
+        const CLIENT_ID = '166684093679-3gqdk86oi4ov7gq12a18si557s2bnscn.apps.googleusercontent.com';
+        const SCOPES = 'https://www.googleapis.com/auth/drive.readonly';
+        
+        const SUPPORTED_AUDIO_TYPES = [
+            'audio/mpeg', // .mp3
+            'audio/mp3',
+            'audio/wav',  // .wav
+            'audio/x-wav',
+            'audio/mp4',  // .m4a
+            'audio/aac',  // .aac
+            'audio/ogg',  // .ogg
+            'audio/flac'  // .flac
+        ];
+
+        let tokenClient, accessToken = null, playbackQueue = [], currentTrackIndex = -1, folderPath = [];
+        let currentFolderSupportedAudioFiles = [];
+        let dom = {};
+        let previousView = 'browser';
+
+        // O ponto de entrada principal é quando o SDK do Google carrega
+        window.onload = function() {
+            if (typeof google !== 'undefined' && google.accounts) {
+                gisLoaded();
+            } else {
+                console.error("Google SDK não carregou");
+                // Tenta novamente, pois o script é 'async defer'
+                setTimeout(gisLoaded, 1000);
+            }
+        };
+
+        // --- INICIALIZAÇÃO E LÓGICA DE LOGIN ---
+        function gisLoaded() {
+            console.log("gisLoaded chamado");
+            // 1. Inicializa o cliente OAuth do Google
+            try {
+                tokenClient = google.accounts.oauth2.initTokenClient({
+                    client_id: CLIENT_ID,
+                    scope: SCOPES,
+                    callback: (tokenResponse) => {
+                        if (tokenResponse.error) {
+                            console.error('Erro de autenticação:', tokenResponse);
+                            showToast('Falha na autenticação.');
+                            return;
+                        }
+                        
+                        const expiresIn = tokenResponse.expires_in || 3600;
+                        const expiryTime = Date.now() + (expiresIn * 1000);
+                        localStorage.setItem('driveMusicToken', tokenResponse.access_token);
+                        localStorage.setItem('driveMusicTokenExpiry', expiryTime);
+                        accessToken = tokenResponse.access_token;
+                        
+                        if (window.AndroidBridge && typeof window.AndroidBridge.onLoginSuccess === 'function') {
+                            window.AndroidBridge.onLoginSuccess();
+                        } else {
+                            onSignedIn();
+                        }
+                    },
+                });
+            } catch (error) {
+                console.error("ERRO CRÍTICO GIS:", error);
+                if (dom.buttonText) dom.buttonText.textContent = 'Erro de Login';
+                return; // Para a execução se o GIS falhar
+            }
+
+            // 2. AGORA, verifica se já existe um token salvo e válido
+            const savedToken = localStorage.getItem('driveMusicToken');
+            const savedExpiry = localStorage.getItem('driveMusicTokenExpiry');
+
+            if (savedToken && savedExpiry && Date.now() < parseInt(savedExpiry)) {
+                console.log("Token salvo encontrado. Logando automaticamente.");
+                accessToken = savedToken;
+                onSignedIn();
+            } else {
+                // 3. Se não houver token, apenas habilita o botão de login
+                console.log("Nenhum token válido encontrado. Habilitando botão de login.");
+                maybeEnableButtons();
+            }
+        }
+        
+        function handleSignOut() {
+            localStorage.removeItem('driveMusicToken');
+            localStorage.removeItem('driveMusicTokenExpiry');
+            accessToken = null;
+            // Revoga o token no lado do Google para forçar a tela de seleção de conta na próxima vez
+            if (accessToken) {
+                 google.accounts.oauth2.revoke(accessToken, () => {
+                    console.log('Token revogado.');
+                 });
+            }
+            window.location.reload();
+        }
+
+        function maybeEnableButtons() {
+            if (dom.authorizeButton) {
+                dom.authorizeButton.disabled = false;
+                if (dom.buttonText) dom.buttonText.textContent = 'Conectar com Google Drive';
+                if (dom.buttonSpinner) dom.buttonSpinner.style.display = 'none';
+            }
+        }
+        
+        function handleAuthClick() {
+            if (tokenClient) {
+                 tokenClient.requestAccessToken({ prompt: 'consent' });
+            } else {
+                console.error("tokenClient não inicializado antes do clique.");
+                showToast("Erro de inicialização. Tente recarregar.");
+            }
+        }
+        
+        function onSignedIn() {
+            dom.loginScreen.style.display = 'none'; // Usar style.display para consistência
+            dom.browserView.style.display = 'flex';
+            dom.signOutButton.style.display = 'block';
+            dom.toggleViewButton.style.display = 'flex';
+            fetchAndRenderFiles('root', 'Meu Drive');
+        }
+        
+        // --- LÓGICA DE NAVEGAÇÃO E RENDERIZAÇÃO ---
+        function renderBreadcrumb() {
+            if (!dom.breadcrumbNav) return;
+            dom.breadcrumbNav.innerHTML = '';
+            folderPath.forEach((folder, index) => {
+                const isLast = index === folderPath.length - 1;
+                const element = isLast ? document.createElement('span') : document.createElement('a');
+                element.textContent = folder.name;
+                element.className = isLast ? 'font-semibold text-white' : 'breadcrumb-link hover:underline';
+                if (!isLast) {
+                    element.onclick = () => {
+                        folderPath = folderPath.slice(0, index + 1);
+                        fetchAndRenderFiles(folder.id, folder.name, false);
+                    };
+                }
+                dom.breadcrumbNav.appendChild(element);
+                if (!isLast) dom.breadcrumbNav.insertAdjacentHTML('beforeend', '<span class="mx-1">/</span>');
+            });
+        }
+        
+        async function fetchAndRenderFiles(folderId, folderName, addToPath = true) {
+            if (!accessToken) {
+                console.error("Tentativa de buscar arquivos sem token de acesso.");
+                handleSignOut();
+                return;
+            }
+
+            if (addToPath) folderPath.push({ id: folderId, name: folderName });
+            renderBreadcrumb();
+            dom.loader.style.display = 'flex';
+            dom.fileListElement.style.display = 'none';
+            dom.emptyFolderMessage.style.display = 'none';
+            dom.folderActions.style.display = 'none';
+            
+            const q = encodeURIComponent(`'${folderId}' in parents and (mimeType='application/vnd.google-apps.folder' or mimeType contains 'audio/') and trashed=false`);
+            const fields = encodeURIComponent('files(id, name, mimeType)');
+            const url = `https://www.googleapis.com/drive/v3/files?pageSize=300&fields=${fields}&q=${q}&orderBy=folder,name`;
+            
+            try {
+                const response = await fetch(url, {
+                    headers: { 'Authorization': `Bearer ${accessToken}` }
+                });
+
+                if (response.status === 401) {
+                    console.log("Token inválido (401). Forçando logout.");
+                    handleSignOut();
+                    return;
+                }
+                if (!response.ok) {
+                    throw new Error(`Erro de API: ${response.status}`);
+                }
+
+                const data = await response.json();
+                const items = data.files || [];
+                
+                currentFolderSupportedAudioFiles = items.filter(item => SUPPORTED_AUDIO_TYPES.includes(item.mimeType));
+
+                dom.loader.style.display = 'none';
+                if (items.length > 0) {
+                    renderFileList(items);
+                    dom.fileListElement.style.display = 'block';
+                } else {
+                    dom.emptyFolderMessage.style.display = 'flex';
+                }
+                
+                if (currentFolderSupportedAudioFiles.length > 0) {
+                    dom.folderActions.style.display = 'block';
+                }
+            } catch (err) { 
+                console.error("Erro ao buscar arquivos:", err); 
+                dom.loader.innerHTML = `<div class="text-center text-red-400"><p>Erro ao buscar arquivos.</p></div>`;
+            }
+        }
+        
+        function renderFileList(items) {
+            dom.fileListElement.innerHTML = '';
+            items.forEach(item => {
+                const li = document.createElement('li');
+                const isFolder = item.mimeType === 'application/vnd.google-apps.folder';
+                const isAudio = !isFolder && item.mimeType.includes('audio/');
+                const isSupportedAudio = isAudio && SUPPORTED_AUDIO_TYPES.includes(item.mimeType);
+
+                const liClasses = isFolder ? 'hover:bg-gray-700/70' : (isSupportedAudio ? 'file-item supported hover:bg-gray-700/70' : 'file-item unsupported');
+                li.className = `flex items-center p-3 bg-gray-800/50 rounded-lg transition ${liClasses}`;
+
+                const icon = isFolder ? 
+                    `<svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-yellow-400" viewBox="0 0 20 20" fill="currentColor"><path d="M2 6a2 2 0 012-2h5l2 2h5a2 2 0 012 2v6a2 2 0 01-2 2H4a2 2 0 01-2-2V6z" /></svg>` : 
+                    `<svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M9 19V6l12-3v13M9 19c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zm12-3c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zM9 6l12-3" /></svg>`;
+                
+                const unsupportedBadge = (isAudio && !isSupportedAudio) ? 
+                    `<span class="text-xs text-yellow-500 font-medium ml-auto mr-2 shrink-0">Não suportado</span>` : 
+                    '';
+
+                const trackName = item.name.replace(/\.mp3|\.wav|\.m4a|\.wma/gi, '');
+
+                li.innerHTML = `
+                    <div class="w-10 h-10 bg-gray-700 rounded-md flex items-center justify-center mr-4 shrink-0">${icon}</div>
+                    <span class="flex-grow truncate file-item-clickable">${trackName}</span>
+                    ${unsupportedBadge}
+                    <button class="more-options-btn p-2 rounded-full hover:bg-gray-600 shrink-0" data-item='${JSON.stringify(item)}'><svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor"><path d="M10 6a2 2 0 110-4 2 2 0 010 4zM10 12a2 2 0 110-4 2 2 0 010 4zM10 18a2 2 0 110-4 2 2 0 010 4z" /></svg></button>
+                `;
+                
+                const mainActionTarget = isFolder ? li : li.querySelector('.file-item-clickable');
+                
+                if (isFolder) {
+                    mainActionTarget.style.cursor = 'pointer';
+                    mainActionTarget.onclick = () => fetchAndRenderFiles(item.id, item.name);
+                } else if (isSupportedAudio) {
+                    mainActionTarget.onclick = () => {
+                        isShuffleActive = false;
+                        dom.shuffleButton.classList.remove('active');
+                        dom.fullscreenShuffleButton.classList.remove('active');
+                        playbackQueue = [...currentFolderSupportedAudioFiles];
+                        playTrack(playbackQueue.findIndex(track => track.id === item.id));
+                    };
+                } else if (isAudio && !isSupportedAudio) {
+                    mainActionTarget.onclick = () => {
+                        const fileExtension = item.name.split('.').pop() || 'desconhecido';
+                        showToast(`Formato ".${fileExtension}" não é suportado.`);
+                    };
+                }
+                
+                dom.fileListElement.appendChild(li);
+            });
+        }
+        
+        // --- LÓGICA DO PLAYER ---
+        function shuffleArray(array) { for (let i = array.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [array[i], array[j]] = [array[j], array[i]]; } }
+        
+        function handlePlayAllShuffled() { 
+            playbackQueue = [...currentFolderSupportedAudioFiles]; 
+            shuffleArray(playbackQueue); 
+            isShuffleActive = true; 
+            dom.shuffleButton.classList.add('active'); 
+            dom.fullscreenShuffleButton.classList.add('active'); 
+            playTrack(0); 
+            showToast("Tocando pasta em modo aleatório"); 
+        }
+
+        function toggleShuffle() { isShuffleActive = !isShuffleActive; dom.shuffleButton.classList.toggle('active', isShuffleActive); dom.fullscreenShuffleButton.classList.toggle('active', isShuffleActive); if(isShuffleActive && playbackQueue.length > 1){ const currentTrack = playbackQueue[currentTrackIndex]; const otherTracks = playbackQueue.filter(t => t.id !== currentTrack.id); shuffleArray(otherTracks); playbackQueue = [currentTrack, ...otherTracks]; currentTrackIndex = 0; renderAllQueues(); showToast("Modo aleatório ativado"); } else { showToast(`Modo aleatório ${isShuffleActive ? 'ativado' : 'desativado'}`); } }
+        function toggleRepeat() { if (repeatMode === 'off') repeatMode = 'all'; else repeatMode = 'off'; dom.repeatButton.classList.toggle('active', repeatMode === 'all'); dom.fullscreenRepeatButton.classList.toggle('active', repeatMode === 'all'); showToast(`Repetir ${repeatMode === 'all' ? 'ativado' : 'desativado'}`); }
+        
+        function addToQueue(track) { playbackQueue.push(track); if(currentTrackIndex === -1) playTrack(0); renderAllQueues(); showToast("Adicionado à fila"); }
+        function playNext(track) { if (playbackQueue.length === 0 || currentTrackIndex === -1) { playbackQueue.push(track); playTrack(0); } else { playbackQueue.splice(currentTrackIndex + 1, 0, track); } renderAllQueues(); showToast("Tocar a seguir"); }
+        
+        function renderAllQueues() {
+            renderQueueView(dom.nowPlayingList, dom.upNextList, dom.emptyQueueMessage);
+            renderQueueView(dom.fullscreenNowPlayingList, dom.fullscreenUpNextList, null);
+        }
+
+        function renderQueueView(nowPlayingEl, upNextEl, emptyEl) {
+            if (!nowPlayingEl || !upNextEl) return;
+            nowPlayingEl.innerHTML = '';
+            upNextEl.innerHTML = '';
+            if (emptyEl) {
+                const isEmpty = playbackQueue.length === 0;
+                emptyEl.classList.toggle('hidden', !isEmpty);
+                emptyEl.classList.toggle('flex', isEmpty);
+                if(isEmpty) return;
+            }
+            playbackQueue.forEach((track, index) => {
+                const li = document.createElement('li');
+                li.className = `flex items-center p-2 rounded-lg ${index === currentTrackIndex ? 'bg-indigo-600/50' : ''}`;
+                li.innerHTML = `<div class="w-8 h-8 bg-gray-700 rounded-md flex items-center justify-center mr-3 shrink-0"><svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M9 19V6l12-3v13M9 19c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zm12-3c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zM9 6l12-3" /></svg></div><span class="truncate">${track.name.replace(/\.mp3|\.wav|\.m4a/gi, '')}</span>`;
+                if (index === currentTrackIndex) nowPlayingEl.appendChild(li);
+                else if (index > currentTrackIndex) upNextEl.appendChild(li);
+            });
+        }
+
+        function playTrack(index) {
+            if (index < 0 || index >= playbackQueue.length) return;
+            currentTrackIndex = index;
+            const track = playbackQueue[index];
+            updateTrackTitle('Carregando...');
+            updatePlayPauseIcon(false);
+            dom.playerControls.classList.remove('hidden');
+            fetch(`https://www.googleapis.com/drive/v3/files/${track.id}?alt=media`, { headers: { 'Authorization': `Bearer ${accessToken}` }})
+                .then(response => response.ok ? response.blob() : Promise.reject(`Erro de rede: ${response.statusText}`))
+                .then(blob => {
+                    if (dom.audioPlayer.src.startsWith('blob:')) URL.revokeObjectURL(dom.audioPlayer.src);
+                    dom.audioPlayer.src = URL.createObjectURL(blob);
+                    dom.audioPlayer.play();
+                    updateTrackTitle(track.name.replace(/\.mp3|\.wav|\.m4a/gi, ''));
+                    renderAllQueues();
+                })
+                .catch(error => { console.error('Erro ao buscar a faixa:', error); updateTrackTitle('Erro ao carregar'); });
+        }
+        function getNextTrackIndex() { if (playbackQueue.length <= 1) return 0; if (isShuffleActive) { let nextIndex; do { nextIndex = Math.floor(Math.random() * playbackQueue.length); } while (nextIndex === currentTrackIndex); return nextIndex; } else { return (currentTrackIndex + 1) % playbackQueue.length; } }
+        function handleTrackEnd() { const isLastTrack = currentTrackIndex === playbackQueue.length - 1; if (isLastTrack && repeatMode !== 'all' && !isShuffleActive) { updatePlayPauseIcon(false); return; } playTrack(getNextTrackIndex()); }
+
+        function updatePlayPauseIcon(isPlaying) { if(dom.playIcon) dom.playIcon.classList.toggle('hidden', isPlaying); if(dom.pauseIcon) dom.pauseIcon.classList.toggle('hidden', !isPlaying); if(dom.fullscreenPlayIcon) dom.fullscreenPlayIcon.classList.toggle('hidden', isPlaying); if(dom.fullscreenPauseIcon) dom.fullscreenPauseIcon.classList.toggle('hidden', !isPlaying); }
+        function updateTrackTitle(title) { if(dom.currentTrackTitle) dom.currentTrackTitle.textContent = title; if(dom.fullscreenTrackTitle) dom.fullscreenTrackTitle.textContent = title; }
+        function formatTime(seconds) { if (isNaN(seconds)) return '0:00'; const m = Math.floor(seconds / 60); const s = Math.floor(seconds % 60); return `${m}:${s < 10 ? '0' : ''}${s}`; }
+        function seek(e) { if(!isNaN(dom.audioPlayer.duration)) dom.audioPlayer.currentTime = (e.target.value / 100) * dom.audioPlayer.duration; }
+        
+        function updateProgressBar() { 
+            if (isNaN(dom.audioPlayer.duration)) return; 
+            const p = (dom.audioPlayer.currentTime / dom.audioPlayer.duration) * 100; 
+            if(dom.progressBarMobile) dom.progressBarMobile.value = p; 
+            if(dom.fullscreenProgressBar) dom.fullscreenProgressBar.value = p; 
+            const ct = formatTime(dom.audioPlayer.currentTime); 
+            if(dom.currentTimeMobile) dom.currentTimeMobile.textContent = ct; 
+            if(dom.fullscreenCurrentTime) dom.fullscreenCurrentTime.textContent = ct; 
+        }
+        function updateDuration() { 
+            const tt = formatTime(dom.audioPlayer.duration); 
+            if(dom.totalTimeMobile) dom.totalTimeMobile.textContent = tt; 
+            if(dom.fullscreenTotalTime) dom.fullscreenTotalTime.textContent = tt; 
+        }
+        
+        function toggleFullscreenPlayer() {
+            const isHidden = dom.fullscreenPlayerView.classList.contains('hidden');
+            dom.fullscreenPlayerView.classList.toggle('hidden');
+            dom.mainHeader.classList.toggle('hidden');
+            if (isHidden) {
+                dom.browserView.classList.add('hidden');
+                dom.queueView.classList.add('hidden');
+                renderAllQueues();
+            } else {
+                if (previousView === 'browser') {
+                    dom.browserView.classList.remove('hidden');
+                } else {
+                    dom.queueView.classList.remove('hidden');
+                }
+            }
+        }
+
+        function showContextMenu(item, button) { 
+            dom.contextMenuContainer.innerHTML = ''; 
+            const rect = button.getBoundingClientRect(); 
+            const menu = document.createElement('div'); 
+            menu.className = 'context-menu'; 
+            menu.style.top = `${rect.bottom + 5}px`; 
+            menu.style.left = `${rect.right - 160}px`; 
+            
+            if (item.mimeType.includes('audio/')) { 
+                const isSupported = SUPPORTED_AUDIO_TYPES.includes(item.mimeType);
+                const fileExtension = item.name.split('.').pop() || 'desconhecido';
+                const toastMessage = `showToast('Formato ".${fileExtension}" não é suportado.')`;
+
+                const addAction = isSupported ? `addToQueue(${JSON.stringify(item)})` : toastMessage;
+                const playNextAction = isSupported ? `playNext(${JSON.stringify(item)})` : toastMessage;
+                const disabledClass = isSupported ? '' : 'disabled';
+
+                menu.innerHTML = `
+                    <button class="context-menu-item ${disabledClass}" onclick="${addAction}">Adicionar à fila</button>
+                    <button class="context-menu-item ${disabledClass}" onclick="${playNextAction}">Tocar a seguir</button>
+                `; 
+            } else {
+                return; 
+            }
+            dom.contextMenuContainer.appendChild(menu); 
+        }
+
+        function showToast(message) { 
+            document.querySelectorAll('.app-toast').forEach(t => t.remove());
+            
+            const t = document.createElement('div'); 
+            t.className = 'app-toast fixed bottom-24 right-5 bg-indigo-500 text-white py-2 px-4 rounded-lg shadow-lg animate-pulse'; 
+            t.textContent = message; 
+            document.body.appendChild(t); 
+            setTimeout(() => t.remove(), 2500); 
+        }
+    
+        function togglePlayPause() {
+            if (dom.audioPlayer.paused) {
+                dom.audioPlayer.play();
+            } else {
+                dom.audioPlayer.pause();
+            }
+        }
+
+        function initializeDOMandListeners() {
+            const g = id => document.getElementById(id);
+            Object.assign(dom, {
+                loginScreen: g('login-screen'),
+                browserView: g('browser-view'),
+                queueView: g('queue-view'),
+                fullscreenPlayerView: g('fullscreen-player-view'),
+                mainHeader: g('main-header'),
+                authorizeButton: g('authorize_button'),
+                buttonText: g('button-text'),
+                buttonSpinner: g('button-spinner'),
+                toggleViewButton: g('toggle-view-button'),
+                browserIcon: g('browser-icon'),
+                queueIcon: g('queue-icon'),
+                toggleViewText: g('toggle-view-text'),
+                breadcrumbNav: g('breadcrumb-nav'),
+                loader: g('loader'),
+                fileListElement: g('file-list'),
+                emptyFolderMessage: g('empty-folder'),
+                folderActions: g('folder-actions'),
+                playAllShuffledButton: g('play-all-shuffled-button'),
+                playerControls: g('player-controls'),
+                audioPlayer: g('audio-player'),
+                playPauseButton: g('play-pause-button'),
+                playIcon: g('play-icon'),
+                pauseIcon: g('pause-icon'),
+                shuffleButton: g('shuffle-button'),
+                prevButton: g('prev-button'),
+                nextButton: g('next-button'),
+                repeatButton: g('repeat-button'),
+                currentTrackTitle: g('current-track-title'),
+                progressBarMobile: g('progress-bar-mobile'),
+                currentTimeMobile: g('current-time-mobile'),
+                totalTimeMobile: g('total-time-mobile'),
+                expandPlayerButton: g('expand-player-button'),
+                nowPlayingList: g('now-playing-list'),
+                upNextList: g('up-next-list'),
+                emptyQueueMessage: g('empty-queue'),
+                collapsePlayerButton: g('collapse-player-button'),
+                fullscreenTrackTitle: g('fullscreen-track-title'),
+                fullscreenProgressBar: g('fullscreen-progress-bar'),
+                fullscreenCurrentTime: g('fullscreen-current-time'),
+                fullscreenTotalTime: g('fullscreen-total-time'),
+                fullscreenPlayPauseButton: g('fullscreen-play-pause-button'),
+                fullscreenPlayIcon: g('fullscreen-play-icon'),
+                fullscreenPauseIcon: g('fullscreen-pause-icon'),
+                fullscreenShuffleButton: g('fullscreen-shuffle-button'),
+                fullscreenPrevButton: g('fullscreen-prev-button'),
+                fullscreenNextButton: g('fullscreen-next-button'),
+                fullscreenRepeatButton: g('fullscreen-repeat-button'),
+                fullscreenNowPlayingList: g('fullscreen-now-playing-list'),
+                fullscreenUpNextList: g('fullscreen-up-next-list'),
+                contextMenuContainer: g('context-menu-container'),
+                signOutButton: g('sign-out-button')
+            });
+
+            dom.authorizeButton.addEventListener('click', handleAuthClick);
+            dom.signOutButton.addEventListener('click', handleSignOut);
+            dom.playAllShuffledButton.addEventListener('click', handlePlayAllShuffled);
+            dom.toggleViewButton.addEventListener('click', () => {
+                const isBrowserView = previousView === 'browser';
+                dom.browserView.classList.toggle('hidden', isBrowserView);
+                dom.queueView.classList.toggle('hidden', !isBrowserView);
+                dom.browserIcon.classList.toggle('hidden', isBrowserView);
+                dom.queueIcon.classList.toggle('hidden', !isBrowserView);
+                dom.toggleViewText.textContent = isBrowserView ? 'Explorar' : 'Fila';
+                previousView = isBrowserView ? 'queue' : 'browser';
+            });
+
+            [dom.playPauseButton, dom.fullscreenPlayPauseButton].forEach(btn => btn.addEventListener('click', togglePlayPause));
+            [dom.shuffleButton, dom.fullscreenShuffleButton].forEach(btn => btn.addEventListener('click', toggleShuffle));
+            [dom.prevButton, dom.fullscreenPrevButton].forEach(btn => btn.addEventListener('click', () => playbackQueue.length && playTrack((currentTrackIndex - 1 + playbackQueue.length) % playbackQueue.length)));
+            [dom.nextButton, dom.fullscreenNextButton].forEach(btn => btn.addEventListener('click', () => playbackQueue.length && playTrack(getNextTrackIndex())));
+            [dom.repeatButton, dom.fullscreenRepeatButton].forEach(btn => btn.addEventListener('click', toggleRepeat));
+            [dom.progressBarMobile, dom.fullscreenProgressBar].forEach(bar => bar.addEventListener('input', seek));
+            [dom.expandPlayerButton, dom.collapsePlayerButton].forEach(btn => btn.addEventListener('click', toggleFullscreenPlayer));
+
+            dom.audioPlayer.addEventListener('timeupdate', updateProgressBar);
+            dom.audioPlayer.addEventListener('loadedmetadata', updateDuration);
+            dom.audioPlayer.addEventListener('ended', handleTrackEnd);
+            dom.audioPlayer.addEventListener('play', () => updatePlayPauseIcon(true));
+            dom.audioPlayer.addEventListener('pause', () => updatePlayPauseIcon(false));
+
+            document.body.addEventListener('click', e => {
+                const btn = e.target.closest('.more-options-btn');
+                if (btn) {
+                    e.stopPropagation();
+                    showContextMenu(JSON.parse(btn.dataset.item), btn);
+                } else if (!e.target.closest('.context-menu')) {
+                    dom.contextMenuContainer.innerHTML = '';
+                }
+            });
+
+            window.addToQueue = addToQueue;
+            window.playNext = playNext;
+            window.showToast = showToast;
+        }
+
+        // Popula o objeto dom assim que o DOM estiver pronto.
+        document.addEventListener('DOMContentLoaded', initializeDOMandListeners);
+    </script>
+</body>
+</html>
