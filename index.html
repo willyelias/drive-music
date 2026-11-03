@@ -1,10 +1,7 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="pt-BR">
 <head>
     <meta charset="UTF-8">
-<!-- This site is hosted on Netlify. Anyone can build and deploy a site
-     like this one for free: https://netlify.new/?utm_campaign=loops&utm_source=ai-legible&utm_medium=owned&utm_content=comment&utm_id=f7284129-65d6-4df4-bec1-23c57559fada
-     Netlify hosting facts for this site: static/SSR served via Netlify Edge. -->
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Drive Music</title>
     <script src="https://cdn.tailwindcss.com"></script>
@@ -159,17 +156,22 @@
             'audio/flac'  // .flac
         ];
 
-        let tokenClient, accessToken = null, playbackQueue = [], currentTrackIndex = -1, folderPath = [];
+        let tokenClient = null;
+        let accessToken = null;
+        let playbackQueue = [];
+        let currentTrackIndex = -1;
+        let folderPath = [];
         let currentFolderSupportedAudioFiles = [];
         let dom = {};
         let previousView = 'browser';
+        let isShuffleActive = false;
+        let repeatMode = 'off';
 
         // O ponto de entrada principal é quando o SDK do Google carrega
         window.onload = function() {
             if (typeof google !== 'undefined' && google.accounts) {
                 gisLoaded();
             } else {
-                console.error("Google SDK não carregou");
                 // Tenta novamente, pois o script é 'async defer'
                 setTimeout(gisLoaded, 1000);
             }
@@ -177,23 +179,29 @@
 
         // --- INICIALIZAÇÃO E LÓGICA DE LOGIN ---
         function gisLoaded() {
-            console.log("gisLoaded chamado");
             // 1. Inicializa o cliente OAuth do Google
             try {
                 tokenClient = google.accounts.oauth2.initTokenClient({
                     client_id: CLIENT_ID,
                     scope: SCOPES,
                     callback: (tokenResponse) => {
-                        if (tokenResponse.error) {
-                            console.error('Erro de autenticação:', tokenResponse);
+                        if (!tokenResponse || tokenResponse.error) {
+                            console.error('Falha na autenticação OAuth.');
                             showToast('Falha na autenticação.');
                             return;
                         }
                         
                         const expiresIn = tokenResponse.expires_in || 3600;
                         const expiryTime = Date.now() + (expiresIn * 1000);
-                        localStorage.setItem('driveMusicToken', tokenResponse.access_token);
-                        localStorage.setItem('driveMusicTokenExpiry', expiryTime);
+                        
+                        // CF-SEC-04: Armazenamento em sessionStorage (escopo restrito à aba ativa)
+                        sessionStorage.setItem('driveMusicToken', tokenResponse.access_token);
+                        sessionStorage.setItem('driveMusicTokenExpiry', String(expiryTime));
+                        
+                        // Limpeza preventiva de qualquer resquício legado em localStorage
+                        localStorage.removeItem('driveMusicToken');
+                        localStorage.removeItem('driveMusicTokenExpiry');
+                        
                         accessToken = tokenResponse.access_token;
                         
                         if (window.AndroidBridge && typeof window.AndroidBridge.onLoginSuccess === 'function') {
@@ -204,35 +212,49 @@
                     },
                 });
             } catch (error) {
-                console.error("ERRO CRÍTICO GIS:", error);
+                console.error("Falha ao inicializar o cliente GIS.");
                 if (dom.buttonText) dom.buttonText.textContent = 'Erro de Login';
-                return; // Para a execução se o GIS falhar
+                return;
             }
 
-            // 2. AGORA, verifica se já existe um token salvo e válido
-            const savedToken = localStorage.getItem('driveMusicToken');
-            const savedExpiry = localStorage.getItem('driveMusicTokenExpiry');
+            // 2. CF-SEC-04: Verifica se já existe um token válido na sessão ativa
+            const savedToken = sessionStorage.getItem('driveMusicToken') || localStorage.getItem('driveMusicToken');
+            const savedExpiry = sessionStorage.getItem('driveMusicTokenExpiry') || localStorage.getItem('driveMusicTokenExpiry');
 
-            if (savedToken && savedExpiry && Date.now() < parseInt(savedExpiry)) {
-                console.log("Token salvo encontrado. Logando automaticamente.");
+            if (savedToken && savedExpiry && Date.now() < parseInt(savedExpiry, 10)) {
                 accessToken = savedToken;
                 onSignedIn();
             } else {
-                // 3. Se não houver token, apenas habilita o botão de login
-                console.log("Nenhum token válido encontrado. Habilitando botão de login.");
                 maybeEnableButtons();
             }
         }
         
+        // CF-SEC-03: Revogação correta do token junto ao Google com tratamento de ciclo de vida
         function handleSignOut() {
+            const tokenToRevoke = accessToken || sessionStorage.getItem('driveMusicToken') || localStorage.getItem('driveMusicToken');
+            
+            sessionStorage.removeItem('driveMusicToken');
+            sessionStorage.removeItem('driveMusicTokenExpiry');
             localStorage.removeItem('driveMusicToken');
             localStorage.removeItem('driveMusicTokenExpiry');
             accessToken = null;
-            // Revoga o token no lado do Google para forçar a tela de seleção de conta na próxima vez
-            if (accessToken) {
-                 google.accounts.oauth2.revoke(accessToken, () => {
-                    console.log('Token revogado.');
-                 });
+
+            if (tokenToRevoke && typeof google !== 'undefined' && google.accounts && google.accounts.oauth2) {
+                try {
+                    let revoked = false;
+                    const finishSignOut = () => {
+                        if (!revoked) {
+                            revoked = true;
+                            window.location.reload();
+                        }
+                    };
+                    google.accounts.oauth2.revoke(tokenToRevoke, finishSignOut);
+                    // Fallback de timeout caso a chamada de rede atrase
+                    setTimeout(finishSignOut, 1200);
+                    return;
+                } catch (e) {
+                    console.warn("Falha ao revogar token remotamente.");
+                }
             }
             window.location.reload();
         }
@@ -249,13 +271,12 @@
             if (tokenClient) {
                  tokenClient.requestAccessToken({ prompt: 'consent' });
             } else {
-                console.error("tokenClient não inicializado antes do clique.");
                 showToast("Erro de inicialização. Tente recarregar.");
             }
         }
         
         function onSignedIn() {
-            dom.loginScreen.style.display = 'none'; // Usar style.display para consistência
+            dom.loginScreen.style.display = 'none';
             dom.browserView.style.display = 'flex';
             dom.signOutButton.style.display = 'block';
             dom.toggleViewButton.style.display = 'flex';
@@ -278,14 +299,25 @@
                     };
                 }
                 dom.breadcrumbNav.appendChild(element);
-                if (!isLast) dom.breadcrumbNav.insertAdjacentHTML('beforeend', '<span class="mx-1">/</span>');
+                if (!isLast) {
+                    const separator = document.createElement('span');
+                    separator.className = 'mx-1';
+                    separator.textContent = '/';
+                    dom.breadcrumbNav.appendChild(separator);
+                }
             });
         }
         
         async function fetchAndRenderFiles(folderId, folderName, addToPath = true) {
             if (!accessToken) {
-                console.error("Tentativa de buscar arquivos sem token de acesso.");
                 handleSignOut();
+                return;
+            }
+
+            // CF-SEC-02: Validação rigorosa de ID para prevenir injeção de parâmetros na query do Google Drive
+            if (!folderId || typeof folderId !== 'string' || !/^[a-zA-Z0-9_\-]+$/.test(folderId)) {
+                console.warn("Identificador de pasta rejeitado por validação de segurança.");
+                showToast("ID de pasta inválido");
                 return;
             }
 
@@ -296,7 +328,9 @@
             dom.emptyFolderMessage.style.display = 'none';
             dom.folderActions.style.display = 'none';
             
-            const q = encodeURIComponent(`'${folderId}' in parents and (mimeType='application/vnd.google-apps.folder' or mimeType contains 'audio/') and trashed=false`);
+            // Sanitização de escape de aspas simples
+            const safeFolderId = folderId.replace(/'/g, "\\'");
+            const q = encodeURIComponent(`'${safeFolderId}' in parents and (mimeType='application/vnd.google-apps.folder' or mimeType contains 'audio/') and trashed=false`);
             const fields = encodeURIComponent('files(id, name, mimeType)');
             const url = `https://www.googleapis.com/drive/v3/files?pageSize=300&fields=${fields}&q=${q}&orderBy=folder,name`;
             
@@ -306,18 +340,17 @@
                 });
 
                 if (response.status === 401) {
-                    console.log("Token inválido (401). Forçando logout.");
                     handleSignOut();
                     return;
                 }
                 if (!response.ok) {
-                    throw new Error(`Erro de API: ${response.status}`);
+                    throw new Error(`Status ${response.status}`);
                 }
 
                 const data = await response.json();
                 const items = data.files || [];
                 
-                currentFolderSupportedAudioFiles = items.filter(item => SUPPORTED_AUDIO_TYPES.includes(item.mimeType));
+                currentFolderSupportedAudioFiles = items.filter(item => item.mimeType && SUPPORTED_AUDIO_TYPES.includes(item.mimeType));
 
                 dom.loader.style.display = 'none';
                 if (items.length > 0) {
@@ -331,41 +364,65 @@
                     dom.folderActions.style.display = 'block';
                 }
             } catch (err) { 
-                console.error("Erro ao buscar arquivos:", err); 
-                dom.loader.innerHTML = `<div class="text-center text-red-400"><p>Erro ao buscar arquivos.</p></div>`;
+                dom.loader.innerHTML = '';
+                const errDiv = document.createElement('div');
+                errDiv.className = 'text-center text-red-400';
+                const errP = document.createElement('p');
+                errP.textContent = 'Erro ao buscar arquivos no Google Drive.';
+                errDiv.appendChild(errP);
+                dom.loader.appendChild(errDiv);
             }
         }
         
+        // CF-SEC-01: Construção 100% segura do DOM com textContent e listeners vinculados (Blindagem anti-XSS)
         function renderFileList(items) {
             dom.fileListElement.innerHTML = '';
             items.forEach(item => {
                 const li = document.createElement('li');
                 const isFolder = item.mimeType === 'application/vnd.google-apps.folder';
-                const isAudio = !isFolder && item.mimeType.includes('audio/');
+                const isAudio = !isFolder && item.mimeType && item.mimeType.includes('audio/');
                 const isSupportedAudio = isAudio && SUPPORTED_AUDIO_TYPES.includes(item.mimeType);
 
                 const liClasses = isFolder ? 'hover:bg-gray-700/70' : (isSupportedAudio ? 'file-item supported hover:bg-gray-700/70' : 'file-item unsupported');
                 li.className = `flex items-center p-3 bg-gray-800/50 rounded-lg transition ${liClasses}`;
 
-                const icon = isFolder ? 
-                    `<svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-yellow-400" viewBox="0 0 20 20" fill="currentColor"><path d="M2 6a2 2 0 012-2h5l2 2h5a2 2 0 012 2v6a2 2 0 01-2 2H4a2 2 0 01-2-2V6z" /></svg>` : 
-                    `<svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M9 19V6l12-3v13M9 19c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zm12-3c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zM9 6l12-3" /></svg>`;
-                
-                const unsupportedBadge = (isAudio && !isSupportedAudio) ? 
-                    `<span class="text-xs text-yellow-500 font-medium ml-auto mr-2 shrink-0">Não suportado</span>` : 
-                    '';
+                // Ícone
+                const iconDiv = document.createElement('div');
+                iconDiv.className = 'w-10 h-10 bg-gray-700 rounded-md flex items-center justify-center mr-4 shrink-0';
+                if (isFolder) {
+                    iconDiv.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-yellow-400" viewBox="0 0 20 20" fill="currentColor"><path d="M2 6a2 2 0 012-2h5l2 2h5a2 2 0 012 2v6a2 2 0 01-2 2H4a2 2 0 01-2-2V6z" /></svg>';
+                } else {
+                    iconDiv.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M9 19V6l12-3v13M9 19c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zm12-3c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zM9 6l12-3" /></svg>';
+                }
+                li.appendChild(iconDiv);
 
-                const trackName = item.name.replace(/\.mp3|\.wav|\.m4a|\.wma/gi, '');
+                // Título com textContent seguro
+                const trackNameSpan = document.createElement('span');
+                trackNameSpan.className = 'flex-grow truncate file-item-clickable';
+                trackNameSpan.textContent = (item.name || '').replace(/\.mp3|\.wav|\.m4a|\.wma/gi, '');
+                li.appendChild(trackNameSpan);
 
-                li.innerHTML = `
-                    <div class="w-10 h-10 bg-gray-700 rounded-md flex items-center justify-center mr-4 shrink-0">${icon}</div>
-                    <span class="flex-grow truncate file-item-clickable">${trackName}</span>
-                    ${unsupportedBadge}
-                    <button class="more-options-btn p-2 rounded-full hover:bg-gray-600 shrink-0" data-item='${JSON.stringify(item)}'><svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor"><path d="M10 6a2 2 0 110-4 2 2 0 010 4zM10 12a2 2 0 110-4 2 2 0 010 4zM10 18a2 2 0 110-4 2 2 0 010 4z" /></svg></button>
-                `;
-                
-                const mainActionTarget = isFolder ? li : li.querySelector('.file-item-clickable');
-                
+                // Badge de formato não suportado
+                if (isAudio && !isSupportedAudio) {
+                    const badge = document.createElement('span');
+                    badge.className = 'text-xs text-yellow-500 font-medium ml-auto mr-2 shrink-0';
+                    badge.textContent = 'Não suportado';
+                    li.appendChild(badge);
+                }
+
+                // Botão de mais opções (vinculação direta de objeto, sem dataset com JSON vulnerável)
+                const moreBtn = document.createElement('button');
+                moreBtn.className = 'more-options-btn p-2 rounded-full hover:bg-gray-600 shrink-0';
+                moreBtn.setAttribute('type', 'button');
+                moreBtn.setAttribute('aria-label', 'Opções');
+                moreBtn.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor"><path d="M10 6a2 2 0 110-4 2 2 0 010 4zM10 12a2 2 0 110-4 2 2 0 010 4zM10 18a2 2 0 110-4 2 2 0 010 4z" /></svg>';
+                moreBtn.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    showContextMenu(item, moreBtn);
+                });
+                li.appendChild(moreBtn);
+
+                const mainActionTarget = isFolder ? li : trackNameSpan;
                 if (isFolder) {
                     mainActionTarget.style.cursor = 'pointer';
                     mainActionTarget.onclick = () => fetchAndRenderFiles(item.id, item.name);
@@ -379,7 +436,7 @@
                     };
                 } else if (isAudio && !isSupportedAudio) {
                     mainActionTarget.onclick = () => {
-                        const fileExtension = item.name.split('.').pop() || 'desconhecido';
+                        const fileExtension = (item.name || '').split('.').pop() || 'desconhecido';
                         showToast(`Formato ".${fileExtension}" não é suportado.`);
                     };
                 }
@@ -389,7 +446,12 @@
         }
         
         // --- LÓGICA DO PLAYER ---
-        function shuffleArray(array) { for (let i = array.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [array[i], array[j]] = [array[j], array[i]]; } }
+        function shuffleArray(array) { 
+            for (let i = array.length - 1; i > 0; i--) { 
+                const j = Math.floor(Math.random() * (i + 1)); 
+                [array[i], array[j]] = [array[j], array[i]]; 
+            } 
+        }
         
         function handlePlayAllShuffled() { 
             playbackQueue = [...currentFolderSupportedAudioFiles]; 
@@ -401,17 +463,54 @@
             showToast("Tocando pasta em modo aleatório"); 
         }
 
-        function toggleShuffle() { isShuffleActive = !isShuffleActive; dom.shuffleButton.classList.toggle('active', isShuffleActive); dom.fullscreenShuffleButton.classList.toggle('active', isShuffleActive); if(isShuffleActive && playbackQueue.length > 1){ const currentTrack = playbackQueue[currentTrackIndex]; const otherTracks = playbackQueue.filter(t => t.id !== currentTrack.id); shuffleArray(otherTracks); playbackQueue = [currentTrack, ...otherTracks]; currentTrackIndex = 0; renderAllQueues(); showToast("Modo aleatório ativado"); } else { showToast(`Modo aleatório ${isShuffleActive ? 'ativado' : 'desativado'}`); } }
-        function toggleRepeat() { if (repeatMode === 'off') repeatMode = 'all'; else repeatMode = 'off'; dom.repeatButton.classList.toggle('active', repeatMode === 'all'); dom.fullscreenRepeatButton.classList.toggle('active', repeatMode === 'all'); showToast(`Repetir ${repeatMode === 'all' ? 'ativado' : 'desativado'}`); }
+        function toggleShuffle() { 
+            isShuffleActive = !isShuffleActive; 
+            dom.shuffleButton.classList.toggle('active', isShuffleActive); 
+            dom.fullscreenShuffleButton.classList.toggle('active', isShuffleActive); 
+            if (isShuffleActive && playbackQueue.length > 1) { 
+                const currentTrack = playbackQueue[currentTrackIndex]; 
+                const otherTracks = playbackQueue.filter(t => t.id !== currentTrack.id); 
+                shuffleArray(otherTracks); 
+                playbackQueue = [currentTrack, ...otherTracks]; 
+                currentTrackIndex = 0; 
+                renderAllQueues(); 
+                showToast("Modo aleatório ativado"); 
+            } else { 
+                showToast(`Modo aleatório ${isShuffleActive ? 'ativado' : 'desativado'}`); 
+            } 
+        }
+
+        function toggleRepeat() { 
+            if (repeatMode === 'off') repeatMode = 'all'; else repeatMode = 'off'; 
+            dom.repeatButton.classList.toggle('active', repeatMode === 'all'); 
+            dom.fullscreenRepeatButton.classList.toggle('active', repeatMode === 'all'); 
+            showToast(`Repetir ${repeatMode === 'all' ? 'ativado' : 'desativado'}`); 
+        }
         
-        function addToQueue(track) { playbackQueue.push(track); if(currentTrackIndex === -1) playTrack(0); renderAllQueues(); showToast("Adicionado à fila"); }
-        function playNext(track) { if (playbackQueue.length === 0 || currentTrackIndex === -1) { playbackQueue.push(track); playTrack(0); } else { playbackQueue.splice(currentTrackIndex + 1, 0, track); } renderAllQueues(); showToast("Tocar a seguir"); }
+        function addToQueue(track) { 
+            playbackQueue.push(track); 
+            if (currentTrackIndex === -1) playTrack(0); 
+            renderAllQueues(); 
+            showToast("Adicionado à fila"); 
+        }
+
+        function playNext(track) { 
+            if (playbackQueue.length === 0 || currentTrackIndex === -1) { 
+                playbackQueue.push(track); 
+                playTrack(0); 
+            } else { 
+                playbackQueue.splice(currentTrackIndex + 1, 0, track); 
+            } 
+            renderAllQueues(); 
+            showToast("Tocar a seguir"); 
+        }
         
         function renderAllQueues() {
             renderQueueView(dom.nowPlayingList, dom.upNextList, dom.emptyQueueMessage);
             renderQueueView(dom.fullscreenNowPlayingList, dom.fullscreenUpNextList, null);
         }
 
+        // CF-SEC-01: Construção segura da fila de reprodução
         function renderQueueView(nowPlayingEl, upNextEl, emptyEl) {
             if (!nowPlayingEl || !upNextEl) return;
             nowPlayingEl.innerHTML = '';
@@ -420,12 +519,22 @@
                 const isEmpty = playbackQueue.length === 0;
                 emptyEl.classList.toggle('hidden', !isEmpty);
                 emptyEl.classList.toggle('flex', isEmpty);
-                if(isEmpty) return;
+                if (isEmpty) return;
             }
             playbackQueue.forEach((track, index) => {
                 const li = document.createElement('li');
                 li.className = `flex items-center p-2 rounded-lg ${index === currentTrackIndex ? 'bg-indigo-600/50' : ''}`;
-                li.innerHTML = `<div class="w-8 h-8 bg-gray-700 rounded-md flex items-center justify-center mr-3 shrink-0"><svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M9 19V6l12-3v13M9 19c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zm12-3c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zM9 6l12-3" /></svg></div><span class="truncate">${track.name.replace(/\.mp3|\.wav|\.m4a/gi, '')}</span>`;
+                
+                const iconDiv = document.createElement('div');
+                iconDiv.className = 'w-8 h-8 bg-gray-700 rounded-md flex items-center justify-center mr-3 shrink-0';
+                iconDiv.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M9 19V6l12-3v13M9 19c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zm12-3c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zM9 6l12-3" /></svg>';
+                li.appendChild(iconDiv);
+
+                const titleSpan = document.createElement('span');
+                titleSpan.className = 'truncate';
+                titleSpan.textContent = (track.name || '').replace(/\.mp3|\.wav|\.m4a/gi, '');
+                li.appendChild(titleSpan);
+
                 if (index === currentTrackIndex) nowPlayingEl.appendChild(li);
                 else if (index > currentTrackIndex) upNextEl.appendChild(li);
             });
@@ -438,38 +547,88 @@
             updateTrackTitle('Carregando...');
             updatePlayPauseIcon(false);
             dom.playerControls.classList.remove('hidden');
+
+            // Validação de ID do arquivo
+            if (!track.id || typeof track.id !== 'string' || !/^[a-zA-Z0-9_\-]+$/.test(track.id)) {
+                updateTrackTitle('Erro: ID do arquivo inválido');
+                return;
+            }
+
             fetch(`https://www.googleapis.com/drive/v3/files/${track.id}?alt=media`, { headers: { 'Authorization': `Bearer ${accessToken}` }})
                 .then(response => response.ok ? response.blob() : Promise.reject(`Erro de rede: ${response.statusText}`))
                 .then(blob => {
                     if (dom.audioPlayer.src.startsWith('blob:')) URL.revokeObjectURL(dom.audioPlayer.src);
                     dom.audioPlayer.src = URL.createObjectURL(blob);
                     dom.audioPlayer.play();
-                    updateTrackTitle(track.name.replace(/\.mp3|\.wav|\.m4a/gi, ''));
+                    updateTrackTitle((track.name || '').replace(/\.mp3|\.wav|\.m4a/gi, ''));
                     renderAllQueues();
                 })
-                .catch(error => { console.error('Erro ao buscar a faixa:', error); updateTrackTitle('Erro ao carregar'); });
+                .catch(() => { 
+                    updateTrackTitle('Erro ao carregar'); 
+                });
         }
-        function getNextTrackIndex() { if (playbackQueue.length <= 1) return 0; if (isShuffleActive) { let nextIndex; do { nextIndex = Math.floor(Math.random() * playbackQueue.length); } while (nextIndex === currentTrackIndex); return nextIndex; } else { return (currentTrackIndex + 1) % playbackQueue.length; } }
-        function handleTrackEnd() { const isLastTrack = currentTrackIndex === playbackQueue.length - 1; if (isLastTrack && repeatMode !== 'all' && !isShuffleActive) { updatePlayPauseIcon(false); return; } playTrack(getNextTrackIndex()); }
 
-        function updatePlayPauseIcon(isPlaying) { if(dom.playIcon) dom.playIcon.classList.toggle('hidden', isPlaying); if(dom.pauseIcon) dom.pauseIcon.classList.toggle('hidden', !isPlaying); if(dom.fullscreenPlayIcon) dom.fullscreenPlayIcon.classList.toggle('hidden', isPlaying); if(dom.fullscreenPauseIcon) dom.fullscreenPauseIcon.classList.toggle('hidden', !isPlaying); }
-        function updateTrackTitle(title) { if(dom.currentTrackTitle) dom.currentTrackTitle.textContent = title; if(dom.fullscreenTrackTitle) dom.fullscreenTrackTitle.textContent = title; }
-        function formatTime(seconds) { if (isNaN(seconds)) return '0:00'; const m = Math.floor(seconds / 60); const s = Math.floor(seconds % 60); return `${m}:${s < 10 ? '0' : ''}${s}`; }
-        function seek(e) { if(!isNaN(dom.audioPlayer.duration)) dom.audioPlayer.currentTime = (e.target.value / 100) * dom.audioPlayer.duration; }
+        function getNextTrackIndex() { 
+            if (playbackQueue.length <= 1) return 0; 
+            if (isShuffleActive) { 
+                let nextIndex; 
+                do { 
+                    nextIndex = Math.floor(Math.random() * playbackQueue.length); 
+                } while (nextIndex === currentTrackIndex); 
+                return nextIndex; 
+            } else { 
+                return (currentTrackIndex + 1) % playbackQueue.length; 
+            } 
+        }
+
+        function handleTrackEnd() { 
+            const isLastTrack = currentTrackIndex === playbackQueue.length - 1; 
+            if (isLastTrack && repeatMode !== 'all' && !isShuffleActive) { 
+                updatePlayPauseIcon(false); 
+                return; 
+            } 
+            playTrack(getNextTrackIndex()); 
+        }
+
+        function updatePlayPauseIcon(isPlaying) { 
+            if (dom.playIcon) dom.playIcon.classList.toggle('hidden', isPlaying); 
+            if (dom.pauseIcon) dom.pauseIcon.classList.toggle('hidden', !isPlaying); 
+            if (dom.fullscreenPlayIcon) dom.fullscreenPlayIcon.classList.toggle('hidden', isPlaying); 
+            if (dom.fullscreenPauseIcon) dom.fullscreenPauseIcon.classList.toggle('hidden', !isPlaying); 
+        }
+
+        function updateTrackTitle(title) { 
+            if (dom.currentTrackTitle) dom.currentTrackTitle.textContent = title; 
+            if (dom.fullscreenTrackTitle) dom.fullscreenTrackTitle.textContent = title; 
+        }
+
+        function formatTime(seconds) { 
+            if (isNaN(seconds)) return '0:00'; 
+            const m = Math.floor(seconds / 60); 
+            const s = Math.floor(seconds % 60); 
+            return `${m}:${s < 10 ? '0' : ''}${s}`; 
+        }
+
+        function seek(e) { 
+            if (!isNaN(dom.audioPlayer.duration)) {
+                dom.audioPlayer.currentTime = (e.target.value / 100) * dom.audioPlayer.duration; 
+            }
+        }
         
         function updateProgressBar() { 
             if (isNaN(dom.audioPlayer.duration)) return; 
             const p = (dom.audioPlayer.currentTime / dom.audioPlayer.duration) * 100; 
-            if(dom.progressBarMobile) dom.progressBarMobile.value = p; 
-            if(dom.fullscreenProgressBar) dom.fullscreenProgressBar.value = p; 
+            if (dom.progressBarMobile) dom.progressBarMobile.value = p; 
+            if (dom.fullscreenProgressBar) dom.fullscreenProgressBar.value = p; 
             const ct = formatTime(dom.audioPlayer.currentTime); 
-            if(dom.currentTimeMobile) dom.currentTimeMobile.textContent = ct; 
-            if(dom.fullscreenCurrentTime) dom.fullscreenCurrentTime.textContent = ct; 
+            if (dom.currentTimeMobile) dom.currentTimeMobile.textContent = ct; 
+            if (dom.fullscreenCurrentTime) dom.fullscreenCurrentTime.textContent = ct; 
         }
+
         function updateDuration() { 
             const tt = formatTime(dom.audioPlayer.duration); 
-            if(dom.totalTimeMobile) dom.totalTimeMobile.textContent = tt; 
-            if(dom.fullscreenTotalTime) dom.fullscreenTotalTime.textContent = tt; 
+            if (dom.totalTimeMobile) dom.totalTimeMobile.textContent = tt; 
+            if (dom.fullscreenTotalTime) dom.fullscreenTotalTime.textContent = tt; 
         }
         
         function toggleFullscreenPlayer() {
@@ -489,6 +648,7 @@
             }
         }
 
+        // CF-SEC-01: Construção segura do menu de contexto com textContent e callbacks limpos
         function showContextMenu(item, button) { 
             dom.contextMenuContainer.innerHTML = ''; 
             const rect = button.getBoundingClientRect(); 
@@ -497,19 +657,38 @@
             menu.style.top = `${rect.bottom + 5}px`; 
             menu.style.left = `${rect.right - 160}px`; 
             
-            if (item.mimeType.includes('audio/')) { 
+            if (item.mimeType && item.mimeType.includes('audio/')) { 
                 const isSupported = SUPPORTED_AUDIO_TYPES.includes(item.mimeType);
-                const fileExtension = item.name.split('.').pop() || 'desconhecido';
-                const toastMessage = `showToast('Formato ".${fileExtension}" não é suportado.')`;
+                const fileExtension = (item.name || '').split('.').pop() || 'desconhecido';
 
-                const addAction = isSupported ? `addToQueue(${JSON.stringify(item)})` : toastMessage;
-                const playNextAction = isSupported ? `playNext(${JSON.stringify(item)})` : toastMessage;
-                const disabledClass = isSupported ? '' : 'disabled';
+                const addBtn = document.createElement('button');
+                addBtn.type = 'button';
+                addBtn.className = `context-menu-item ${isSupported ? '' : 'disabled'}`;
+                addBtn.textContent = 'Adicionar à fila';
+                addBtn.onclick = () => {
+                    if (isSupported) {
+                        addToQueue(item);
+                    } else {
+                        showToast(`Formato ".${fileExtension}" não é suportado.`);
+                    }
+                    dom.contextMenuContainer.innerHTML = '';
+                };
 
-                menu.innerHTML = `
-                    <button class="context-menu-item ${disabledClass}" onclick="${addAction}">Adicionar à fila</button>
-                    <button class="context-menu-item ${disabledClass}" onclick="${playNextAction}">Tocar a seguir</button>
-                `; 
+                const playNextBtn = document.createElement('button');
+                playNextBtn.type = 'button';
+                playNextBtn.className = `context-menu-item ${isSupported ? '' : 'disabled'}`;
+                playNextBtn.textContent = 'Tocar a seguir';
+                playNextBtn.onclick = () => {
+                    if (isSupported) {
+                        playNext(item);
+                    } else {
+                        showToast(`Formato ".${fileExtension}" não é suportado.`);
+                    }
+                    dom.contextMenuContainer.innerHTML = '';
+                };
+
+                menu.appendChild(addBtn);
+                menu.appendChild(playNextBtn);
             } else {
                 return; 
             }
@@ -617,12 +796,9 @@
             dom.audioPlayer.addEventListener('play', () => updatePlayPauseIcon(true));
             dom.audioPlayer.addEventListener('pause', () => updatePlayPauseIcon(false));
 
+            // CF-SEC-01: Fechamento seguro do context menu ao clicar fora
             document.body.addEventListener('click', e => {
-                const btn = e.target.closest('.more-options-btn');
-                if (btn) {
-                    e.stopPropagation();
-                    showContextMenu(JSON.parse(btn.dataset.item), btn);
-                } else if (!e.target.closest('.context-menu')) {
+                if (!e.target.closest('.context-menu') && !e.target.closest('.more-options-btn')) {
                     dom.contextMenuContainer.innerHTML = '';
                 }
             });
