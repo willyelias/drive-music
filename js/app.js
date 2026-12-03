@@ -1227,15 +1227,15 @@ function buildEqualizerUI() {
 
         const input = document.createElement('input');
         input.type = 'range';
-        input.min = '-12';
-        input.max = '12';
+        input.min = '-15';
+        input.max = '15';
         input.step = '0.5';
         input.value = String(val);
         input.className = 'eq-vertical-slider';
         input.id = `eq-band-${idx}`;
         input.setAttribute('aria-label', `${freq} Hz`);
 
-        input.addEventListener('input', () => {
+        const onBandChange = () => {
             engine.initAudioGraph();
             const db = parseFloat(input.value);
             engine.setBandGain(idx, db);
@@ -1243,7 +1243,10 @@ function buildEqualizerUI() {
             Store.savePrefs({ eqPreset: 'custom', eqBands: [...engine.bands] });
             highlightEqPreset('custom');
             syncEqIndicator();
-        });
+        };
+
+        input.addEventListener('input', onBandChange);
+        input.addEventListener('change', onBandChange);
 
         wrap.appendChild(input);
 
@@ -1287,6 +1290,9 @@ function highlightEqPreset(activeKey) {
 function syncEqIndicator() {
     const isModified = engine.eqEnabled && engine.bands.some((b) => Math.abs(b) > 0.1);
     dom.eqButton.classList.toggle('active', isModified);
+    if (dom.eqEngineStatus) {
+        dom.eqEngineStatus.textContent = engine.getStatusLabel();
+    }
 }
 
 // --- Sleep Timer UI ---
@@ -1386,7 +1392,7 @@ function renderPlaylistModalExisting() {
 
 // --- Volume & Speed ---
 function syncVolumeUI() {
-    const vol = dom.audioPlayer.muted ? 0 : dom.audioPlayer.volume;
+    const vol = engine.muted ? 0 : engine.volume;
     dom.volumeSlider.value = String(vol);
     dom.volIconOn.classList.toggle('hidden', vol === 0);
     dom.volIconMute.classList.toggle('hidden', vol > 0);
@@ -1457,20 +1463,20 @@ function handleGlobalKeydown(e) {
         else dom.audioPlayer.currentTime = Math.max(0, dom.audioPlayer.currentTime - 5);
     } else if (e.key === 'ArrowUp') {
         e.preventDefault();
-        const v = Math.min(1, dom.audioPlayer.volume + 0.1);
+        const v = Math.min(1, engine.volume + 0.1);
         engine.setMuted(false);
         engine.setVolume(v);
         Store.savePrefs({ volume: v, muted: false });
         syncVolumeUI();
     } else if (e.key === 'ArrowDown') {
         e.preventDefault();
-        const v = Math.max(0, dom.audioPlayer.volume - 0.1);
+        const v = Math.max(0, engine.volume - 0.1);
         engine.setVolume(v);
         Store.savePrefs({ volume: v });
         syncVolumeUI();
     } else if (e.key.toLowerCase() === 'm') {
-        engine.setMuted(!dom.audioPlayer.muted);
-        Store.savePrefs({ muted: dom.audioPlayer.muted });
+        engine.setMuted(!engine.muted);
+        Store.savePrefs({ muted: engine.muted });
         syncVolumeUI();
     } else if (e.key.toLowerCase() === 's') {
         toggleShuffle();
@@ -1636,6 +1642,7 @@ function bindDOM() {
 
         // Modals
         eqEnabledToggle: g('eq-enabled-toggle'),
+        eqEngineStatus: g('eq-engine-status'),
         eqResetBtn: g('eq-reset-btn'),
         eqPresetsContainer: g('eq-presets-container'),
         eqSlidersGrid: g('eq-sliders-grid'),
@@ -1803,8 +1810,8 @@ function attachListeners() {
         syncVolumeUI();
     });
     dom.muteButton.addEventListener('click', () => {
-        engine.setMuted(!dom.audioPlayer.muted);
-        Store.savePrefs({ muted: dom.audioPlayer.muted });
+        engine.setMuted(!engine.muted);
+        Store.savePrefs({ muted: engine.muted });
         syncVolumeUI();
     });
     [dom.speedButton, dom.fsSpeedBtn].forEach((b) => b.addEventListener('click', cyclePlaybackSpeed));
@@ -1840,9 +1847,11 @@ function attachListeners() {
     });
 
     dom.audioPlayer.addEventListener('play', () => {
+        engine.initAudioGraph();
         updatePlayPauseIcons(true);
         engine.updateMediaSessionPlaybackState(true);
         syncNativeMediaBar(false);
+        syncEqIndicator();
         refreshCurrentViewList();
     });
 
@@ -1856,11 +1865,16 @@ function attachListeners() {
     dom.audioPlayer.addEventListener('ended', handleTrackEnded);
 
     // Modals triggers
-    [dom.eqButton, dom.topbarEqBtn, dom.fsEqBtn].forEach((b) => b.addEventListener('click', () => openModal('eq-modal')));
+    [dom.eqButton, dom.topbarEqBtn, dom.fsEqBtn].forEach((b) => b.addEventListener('click', () => {
+        engine.initAudioGraph();
+        syncEqIndicator();
+        openModal('eq-modal');
+    }));
     [dom.sleepButton, dom.sleepStatusPill, dom.fsSleepBtn].forEach((b) => b.addEventListener('click', () => openModal('sleep-modal')));
     dom.openShortcutsBtn.addEventListener('click', () => openModal('shortcuts-modal'));
 
     dom.eqEnabledToggle.addEventListener('change', () => {
+        engine.initAudioGraph();
         engine.setEqEnabled(dom.eqEnabledToggle.checked);
         Store.savePrefs({ eqEnabled: dom.eqEnabledToggle.checked });
         syncEqIndicator();

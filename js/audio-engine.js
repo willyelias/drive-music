@@ -1,32 +1,40 @@
 // =========================================================================
-// AUDIO-ENGINE.JS — Web Audio API 10-Band EQ, Visualizer, Sleep Timer & Media Session
+// AUDIO-ENGINE.JS — Web Audio API 10-Band Graphic EQ + Preamp + Limiter + Visualizer
 // =========================================================================
 
 export const EQ_FREQUENCIES = [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
 
 export const EQ_PRESETS = {
     flat:       { label: 'Flat (Original)', bands: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] },
-    bass:       { label: 'Bass Boost',      bands: [6, 5, 4, 2, 0, 0, 0, 1, 2, 2] },
-    rock:       { label: 'Rock',            bands: [4, 3, 2, 0, -1, 0, 2, 3, 4, 4] },
-    pop:        { label: 'Pop',             bands: [-1, 1, 3, 4, 3, 0, -1, 1, 2, 2] },
-    jazz:       { label: 'Jazz',            bands: [3, 2, 1, 2, -1, -1, 0, 1, 2, 3] },
-    electronic: { label: 'Eletrônica',      bands: [5, 4, 2, 0, -2, 1, 2, 3, 4, 5] },
-    vocal:      { label: 'Vocal / Podcast', bands: [-3, -2, 0, 2, 4, 4, 3, 1, -1, -2] },
-    acoustic:   { label: 'Acústico',        bands: [3, 2, 1, 1, 2, 1, 2, 3, 2, 1] },
-    classical:  { label: 'Clássica',        bands: [4, 3, 2, 1, -1, -1, 0, 2, 3, 4] }
+    bass:       { label: 'Bass Boost',      bands: [9, 8, 6, 3, 0, -1, -1, 0, 2, 3] },
+    rock:       { label: 'Rock',            bands: [6, 5, 3, 0, -2, -1, 3, 5, 6, 5] },
+    pop:        { label: 'Pop',             bands: [-2, 1, 4, 6, 4, 0, -2, 2, 4, 3] },
+    jazz:       { label: 'Jazz',            bands: [4, 3, 1, 3, -2, -2, 0, 2, 4, 5] },
+    electronic: { label: 'Eletrônica',      bands: [8, 7, 3, 0, -3, 1, 3, 5, 6, 7] },
+    vocal:      { label: 'Vocal / Podcast', bands: [-6, -5, -3, 2, 6, 7, 5, 2, -2, -4] },
+    acoustic:   { label: 'Acústico',        bands: [4, 3, 2, 1, 3, 2, 3, 4, 3, 2] },
+    classical:  { label: 'Clássica',        bands: [5, 4, 2, 1, -2, -2, 0, 3, 5, 6] }
 };
 
 export class AudioEngine {
     constructor(audioElement) {
         this.audio = audioElement;
+        this.audio.crossOrigin = 'anonymous';
+
         this.ctx = null;
         this.sourceNode = null;
+        this.preampNode = null;
         this.filters = [];
+        this.limiterNode = null;
+        this.masterGainNode = null;
         this.analyser = null;
         this.freqData = null;
 
         this.eqEnabled = true;
+        this.preampDb = 0;
         this.bands = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        this.volume = 0.9;
+        this.muted = false;
 
         // Visualizer
         this.visualizerCanvas = null;
@@ -41,48 +49,101 @@ export class AudioEngine {
         this.onSleepTrigger = null;
     }
 
+    isGraphActive() {
+        return Boolean(this.ctx && this.filters.length === EQ_FREQUENCIES.length);
+    }
+
+    getStatusLabel() {
+        if (!this.ctx) return 'Aguardando reprodução...';
+        const khz = (this.ctx.sampleRate / 1000).toFixed(1);
+        if (this.ctx.state === 'running') {
+            return this.eqEnabled ? `DSP Ativo (${khz} kHz)` : `Bypass / Desativado (${khz} kHz)`;
+        }
+        return `Motor pausado (${this.ctx.state})`;
+    }
+
     initAudioGraph() {
         if (this.ctx) {
             if (this.ctx.state === 'suspended') {
                 this.ctx.resume().catch(() => {});
             }
-            return;
+            return true;
         }
 
         const AudioCtx = window.AudioContext || window.webkitAudioContext;
-        if (!AudioCtx) return;
+        if (!AudioCtx) return false;
 
         try {
-            this.ctx = new AudioCtx();
+            // latencyHint: 'playback' elimina travamentos/glitches de buffer no Android WebView
+            this.ctx = new AudioCtx({ latencyHint: 'playback' });
             this.sourceNode = this.ctx.createMediaElementSource(this.audio);
 
+            // Pré-amplificador com compensação automática de headroom
+            this.preampNode = this.ctx.createGain();
+
+            // Cadeia de 10 bandas ISO com Q musical (0.9) para resposta audível e suave
             this.filters = EQ_FREQUENCIES.map((freq, idx) => {
                 const filter = this.ctx.createBiquadFilter();
-                if (idx === 0) filter.type = 'lowshelf';
-                else if (idx === EQ_FREQUENCIES.length - 1) filter.type = 'highshelf';
-                else filter.type = 'peaking';
-
-                filter.frequency.value = freq;
-                filter.Q.value = 1.4;
+                if (idx === 0) {
+                    filter.type = 'lowshelf';
+                    filter.frequency.value = 60;
+                } else if (idx === EQ_FREQUENCIES.length - 1) {
+                    filter.type = 'highshelf';
+                    filter.frequency.value = 12000;
+                } else {
+                    filter.type = 'peaking';
+                    filter.frequency.value = freq;
+                    filter.Q.value = 0.9;
+                }
                 filter.gain.value = this.eqEnabled ? (this.bands[idx] || 0) : 0;
                 return filter;
             });
 
+            // Soft Limiter para impedir distorção/clipping quando o usuário sobe muito os graves
+            this.limiterNode = this.ctx.createDynamicsCompressor();
+            this.limiterNode.threshold.value = -2;
+            this.limiterNode.knee.value = 12;
+            this.limiterNode.ratio.value = 8;
+            this.limiterNode.attack.value = 0.003;
+            this.limiterNode.release.value = 0.15;
+
+            // Master Volume dentro do grafo Web Audio
+            this.masterGainNode = this.ctx.createGain();
+            this.audio.volume = 1;
+
+            // Analyser para o visualizador em tempo real
             this.analyser = this.ctx.createAnalyser();
             this.analyser.fftSize = 256;
-            this.analyser.smoothingTimeConstant = 0.82;
+            this.analyser.smoothingTimeConstant = 0.8;
             this.freqData = new Uint8Array(this.analyser.frequencyBinCount);
 
+            // Conecta toda a cadeia: source -> preamp -> 10 filters -> limiter -> masterGain -> analyser -> destination
             let prev = this.sourceNode;
+            prev.connect(this.preampNode);
+            prev = this.preampNode;
+
             for (const filter of this.filters) {
                 prev.connect(filter);
                 prev = filter;
             }
-            prev.connect(this.analyser);
+
+            prev.connect(this.limiterNode);
+            this.limiterNode.connect(this.masterGainNode);
+            this.masterGainNode.connect(this.analyser);
             this.analyser.connect(this.ctx.destination);
-        } catch {
-            // Fallback seguro caso o navegador bloqueie Web Audio
+
+            this.applyBands();
+            this.applyMasterVolume();
+
+            if (this.ctx.state === 'suspended') {
+                this.ctx.resume().catch(() => {});
+            }
+            return true;
+        } catch (err) {
+            console.warn('Falha ao inicializar Web Audio EQ:', err);
             this.ctx = null;
+            this.filters = [];
+            return false;
         }
     }
 
@@ -91,39 +152,85 @@ export class AudioEngine {
         this.applyBands();
     }
 
-    setBandGain(index, db) {
-        const clamped = Math.max(-12, Math.min(12, Number(db) || 0));
-        this.bands[index] = clamped;
-        if (this.filters[index]) {
-            this.filters[index].gain.setTargetAtTime(
-                this.eqEnabled ? clamped : 0,
-                this.ctx ? this.ctx.currentTime : 0,
-                0.02
-            );
+    setPreamp(db) {
+        this.preampDb = Math.max(-12, Math.min(6, Number(db) || 0));
+        this.applyPreamp();
+    }
+
+    applyPreamp() {
+        if (!this.preampNode || !this.ctx) return;
+        let effectiveDb = 0;
+        if (this.eqEnabled) {
+            // Compensação automática sutil de headroom quando bandas sobem muito, evitando que o limiter do celular anule o EQ
+            const maxBoost = Math.max(0, ...this.bands);
+            const autoHeadroom = maxBoost > 3 ? -Math.min(6, (maxBoost - 3) * 0.45) : 0;
+            effectiveDb = this.preampDb + autoHeadroom;
         }
+        const linearGain = Math.pow(10, effectiveDb / 20);
+        const now = this.ctx.currentTime;
+        this.preampNode.gain.cancelScheduledValues(now);
+        this.preampNode.gain.setValueAtTime(linearGain, now);
+        this.preampNode.gain.value = linearGain;
+    }
+
+    setBandGain(index, db) {
+        const clamped = Math.max(-15, Math.min(15, Number(db) || 0));
+        this.bands[index] = clamped;
+        if (this.ctx && this.ctx.state === 'suspended') {
+            this.ctx.resume().catch(() => {});
+        }
+        if (this.filters[index] && this.ctx) {
+            const target = this.eqEnabled ? clamped : 0;
+            const now = this.ctx.currentTime;
+            this.filters[index].gain.cancelScheduledValues(now);
+            this.filters[index].gain.setValueAtTime(target, now);
+            this.filters[index].gain.value = target;
+        }
+        this.applyPreamp();
     }
 
     setAllBands(gains) {
         if (!Array.isArray(gains) || gains.length !== EQ_FREQUENCIES.length) return;
-        this.bands = gains.map((g) => Math.max(-12, Math.min(12, Number(g) || 0)));
+        this.bands = gains.map((g) => Math.max(-15, Math.min(15, Number(g) || 0)));
         this.applyBands();
     }
 
     applyBands() {
-        if (!this.filters.length) return;
-        const now = this.ctx ? this.ctx.currentTime : 0;
+        if (!this.filters.length || !this.ctx) return;
+        if (this.ctx.state === 'suspended') {
+            this.ctx.resume().catch(() => {});
+        }
+        const now = this.ctx.currentTime;
         this.filters.forEach((filter, idx) => {
-            filter.gain.setTargetAtTime(this.eqEnabled ? (this.bands[idx] || 0) : 0, now, 0.02);
+            const target = this.eqEnabled ? (this.bands[idx] || 0) : 0;
+            filter.gain.cancelScheduledValues(now);
+            filter.gain.setValueAtTime(target, now);
+            filter.gain.value = target;
         });
+        this.applyPreamp();
+    }
+
+    applyMasterVolume() {
+        const effective = this.muted ? 0 : this.volume;
+        if (this.masterGainNode && this.ctx) {
+            const now = this.ctx.currentTime;
+            this.masterGainNode.gain.cancelScheduledValues(now);
+            this.masterGainNode.gain.setValueAtTime(effective, now);
+            this.masterGainNode.gain.value = effective;
+        } else {
+            this.audio.volume = effective;
+        }
     }
 
     setVolume(value) {
-        const clamped = Math.max(0, Math.min(1, Number(value)));
-        this.audio.volume = clamped;
+        this.volume = Math.max(0, Math.min(1, Number(value)));
+        this.applyMasterVolume();
     }
 
     setMuted(muted) {
-        this.audio.muted = Boolean(muted);
+        this.muted = Boolean(muted);
+        this.audio.muted = this.muted;
+        this.applyMasterVolume();
     }
 
     setPlaybackRate(rate) {
@@ -180,7 +287,6 @@ export class AudioEngine {
             ctx2d.fillStyle = grad;
 
             for (let i = 0; i < barCount; i++) {
-                // Mapeamento logarítmico suave para cobrir graves e agudos de forma musical
                 const binIndex = Math.min(
                     (this.freqData ? this.freqData.length - 1 : 63),
                     Math.floor(Math.pow(i / barCount, 1.45) * 85)
@@ -270,7 +376,7 @@ export class AudioEngine {
         if (this.onSleepTick) this.onSleepTick(null);
     }
 
-    // --- Media Session API (Tela de bloqueio, Bluetooth, Fones, Multimídia) ---
+    // --- Media Session API ---
     setupMediaSessionHandlers({ onPlay, onPause, onPrev, onNext, onSeekTo }) {
         if (!('mediaSession' in navigator)) return;
 
@@ -278,7 +384,7 @@ export class AudioEngine {
             try {
                 navigator.mediaSession.setActionHandler(action, fn);
             } catch {
-                // Alguns navegadores não suportam todas as ações
+                // Ignora ações não suportadas
             }
         };
 
@@ -325,7 +431,7 @@ export class AudioEngine {
                 artwork
             });
         } catch {
-            // Ignora se navegador rejeitar formato de imagem
+            // Ignora erro de metadados
         }
     }
 
@@ -347,7 +453,7 @@ export class AudioEngine {
                 position: Math.min(duration, Math.max(0, this.audio.currentTime || 0))
             });
         } catch {
-            // Ignora inconsistência transitória durante troca de faixa
+            // Ignora inconsistência transitória
         }
     }
 }
