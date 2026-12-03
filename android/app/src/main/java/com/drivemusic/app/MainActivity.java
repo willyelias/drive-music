@@ -1,8 +1,10 @@
 package com.drivemusic.app;
 
+import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.graphics.Color;
 import android.graphics.Insets;
@@ -32,6 +34,7 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.lang.ref.WeakReference;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -43,6 +46,9 @@ public class MainActivity extends Activity {
     private static final String APP_URL = "https://" + APP_HOST + "/";
     private static final String LOCAL_AUDIO_PREFIX = "/__local_audio__/";
     private static final long MAX_LOCAL_AUDIO_BYTES = 150L * 1024L * 1024L;
+    private static final int REQ_POST_NOTIFICATIONS = 4001;
+
+    private static WeakReference<MainActivity> activeInstance = new WeakReference<>(null);
 
     private static class LocalAudioEntry {
         final File file;
@@ -90,9 +96,37 @@ public class MainActivity extends Activity {
         setContentView(rootContainer);
         configureSystemBars();
         applySystemBarInsets(rootContainer);
+        requestNotificationPermissionIfNeeded();
 
+        activeInstance = new WeakReference<>(this);
         handleIncomingIntent(getIntent());
         mainWebView.loadUrl(APP_URL);
+    }
+
+    private void requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_POST_NOTIFICATIONS);
+            }
+        }
+    }
+
+    public static void dispatchMediaCommand(String action, long value) {
+        MainActivity activity = activeInstance.get();
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
+        if (!"play".equals(action) && !"pause".equals(action) && !"toggle".equals(action)
+                && !"prev".equals(action) && !"next".equals(action)
+                && !"seek".equals(action) && !"close".equals(action)) {
+            return;
+        }
+        activity.runOnUiThread(() -> {
+            if (activity.mainWebView != null) {
+                activity.mainWebView.evaluateJavascript(
+                        "if (window.__driveMusicMediaAction) window.__driveMusicMediaAction('" + action + "', " + value + ");",
+                        null
+                );
+            }
+        });
     }
 
     @Override
@@ -257,6 +291,51 @@ public class MainActivity extends Activity {
             String json = pendingLocalTrackJson;
             pendingLocalTrackJson = null;
             return json != null ? json : "";
+        }
+
+        @JavascriptInterface
+        public void updateMediaState(
+                String title,
+                String artist,
+                String album,
+                boolean isPlaying,
+                double positionSec,
+                double durationSec,
+                double speed,
+                String artworkBase64
+        ) {
+            Intent svc = new Intent(MainActivity.this, MediaPlaybackService.class);
+            svc.setAction(MediaPlaybackService.ACTION_UPDATE);
+            svc.putExtra(MediaPlaybackService.EXTRA_TITLE, title != null ? title : "Drive Music");
+            svc.putExtra(MediaPlaybackService.EXTRA_ARTIST, artist != null ? artist : "Google Drive");
+            svc.putExtra(MediaPlaybackService.EXTRA_ALBUM, album != null ? album : "Drive Music");
+            svc.putExtra(MediaPlaybackService.EXTRA_IS_PLAYING, isPlaying);
+            svc.putExtra(MediaPlaybackService.EXTRA_POSITION, Math.max(0L, Math.round(positionSec * 1000.0)));
+            svc.putExtra(MediaPlaybackService.EXTRA_DURATION, Math.max(0L, Math.round(durationSec * 1000.0)));
+            svc.putExtra(MediaPlaybackService.EXTRA_SPEED, (float) Math.max(0.5, Math.min(2.0, speed)));
+            if (artworkBase64 != null) {
+                svc.putExtra(MediaPlaybackService.EXTRA_ARTWORK_B64, artworkBase64);
+            }
+
+            try {
+                if (isPlaying && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    startForegroundService(svc);
+                } else {
+                    startService(svc);
+                }
+            } catch (Exception ignored) {
+                // Evita crash caso sistema restrinja FGS em transição de ciclo de vida
+            }
+        }
+
+        @JavascriptInterface
+        public void stopMediaService() {
+            Intent svc = new Intent(MainActivity.this, MediaPlaybackService.class);
+            svc.setAction(MediaPlaybackService.ACTION_CLOSE);
+            try {
+                startService(svc);
+            } catch (Exception ignored) {
+            }
         }
     }
 
@@ -433,7 +512,22 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onResume() {
+        super.onResume();
+        activeInstance = new WeakReference<>(this);
+        if (mainWebView != null) {
+            mainWebView.resumeTimers();
+        }
+    }
+
+    @Override
     protected void onDestroy() {
+        Intent svc = new Intent(this, MediaPlaybackService.class);
+        svc.setAction(MediaPlaybackService.ACTION_CLOSE);
+        try {
+            startService(svc);
+        } catch (Exception ignored) {
+        }
         closePopupWebView();
         if (mainWebView != null) {
             rootContainer.removeView(mainWebView);

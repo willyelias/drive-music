@@ -55,7 +55,8 @@ const state = {
     // Modal de playlist
     pendingTrackForPlaylist: null,
     pendingQueueSave: false,
-    deferredInstallPrompt: null
+    deferredInstallPrompt: null,
+    currentArtworkBase64: ''
 };
 
 const dom = {};
@@ -797,6 +798,12 @@ async function playTrackAtIndex(index, seekToSeconds = 0) {
             artworkUrl: finalArtwork
         });
 
+        // Sincroniza capa + metadados com a notificação nativa do Android (barra superior)
+        state.currentArtworkBase64 = finalArtwork ? await encodeArtworkThumbnail(finalArtwork) : '';
+        if (loadId === state.trackLoadSeq) {
+            syncNativeMediaBar(true);
+        }
+
         // Histórico recente + Prefetch silencioso da próxima faixa (apenas faixas do Drive)
         if (!isLocalTrack) {
             Store.addRecent(track);
@@ -813,6 +820,91 @@ async function playTrackAtIndex(index, seekToSeconds = 0) {
             artworkUrl: null
         });
         showToast('Não foi possível reproduzir esta faixa.');
+    }
+}
+
+function encodeArtworkThumbnail(imageUrl) {
+    return new Promise((resolve) => {
+        if (!imageUrl) {
+            resolve('');
+            return;
+        }
+        const img = new Image();
+        img.crossOrigin = 'anonymous';
+        img.onload = () => {
+            try {
+                const canvas = document.createElement('canvas');
+                const size = 256;
+                canvas.width = size;
+                canvas.height = size;
+                const ctx = canvas.getContext('2d');
+                ctx.drawImage(img, 0, 0, size, size);
+                resolve(canvas.toDataURL('image/jpeg', 0.82));
+            } catch {
+                resolve('');
+            }
+        };
+        img.onerror = () => resolve('');
+        img.src = imageUrl;
+    });
+}
+
+function syncNativeMediaBar(includeArtwork = false) {
+    if (!window.DriveMusicNative || typeof window.DriveMusicNative.updateMediaState !== 'function') {
+        return;
+    }
+    const track = getCurrentTrack();
+    if (!track) return;
+    const meta = getDisplayMeta(track);
+    const isPlaying = Boolean(dom.audioPlayer && !dom.audioPlayer.paused && !dom.audioPlayer.ended);
+    const pos = Number(dom.audioPlayer?.currentTime) || 0;
+    const dur = Number(dom.audioPlayer?.duration) || 0;
+    const safeDur = isFinite(dur) ? dur : 0;
+
+    try {
+        window.DriveMusicNative.updateMediaState(
+            meta.title,
+            meta.artist,
+            meta.album,
+            isPlaying,
+            pos,
+            safeDur,
+            state.speed || 1,
+            includeArtwork ? state.currentArtworkBase64 : null
+        );
+    } catch {
+        // Ignora erro caso bridge não esteja disponível
+    }
+}
+
+function handleNativeMediaAction(action, value) {
+    if (action === 'play') {
+        if (dom.audioPlayer.src) {
+            engine.initAudioGraph();
+            dom.audioPlayer.play().catch(() => {});
+        }
+    } else if (action === 'pause') {
+        dom.audioPlayer.pause();
+    } else if (action === 'toggle') {
+        togglePlayPause();
+    } else if (action === 'prev') {
+        playPreviousTrack();
+    } else if (action === 'next') {
+        playNextTrack();
+    } else if (action === 'seek') {
+        const sec = Number(value) / 1000;
+        if (!isNaN(sec) && !isNaN(dom.audioPlayer.duration)) {
+            dom.audioPlayer.currentTime = Math.max(0, Math.min(dom.audioPlayer.duration, sec));
+            engine.updateMediaSessionPosition();
+            syncNativeMediaBar(false);
+        }
+    } else if (action === 'close') {
+        dom.audioPlayer.pause();
+        dom.audioPlayer.currentTime = 0;
+        updatePlayPauseIcons(false);
+        toggleFullscreenPlayer(false);
+        dom.playerControls.classList.add('hidden');
+        dom.appShell.classList.remove('has-player');
     }
 }
 
@@ -1306,6 +1398,7 @@ function cyclePlaybackSpeed() {
     engine.setPlaybackRate(state.speed);
     Store.savePrefs({ speed: state.speed });
     syncSpeedUI();
+    syncNativeMediaBar(false);
     showToast(`Velocidade: ${state.speed}x`);
 }
 
@@ -1695,6 +1788,7 @@ function attachListeners() {
         if (!isNaN(dom.audioPlayer.duration)) {
             dom.audioPlayer.currentTime = (parseFloat(e.target.value) / 100) * dom.audioPlayer.duration;
             engine.updateMediaSessionPosition();
+            syncNativeMediaBar(false);
         }
     };
     dom.progressBar.addEventListener('input', onSeek);
@@ -1742,17 +1836,20 @@ function attachListeners() {
         dom.totalTime.textContent = totalStr;
         dom.fullscreenTotalTime.textContent = totalStr;
         engine.updateMediaSessionPosition();
+        syncNativeMediaBar(false);
     });
 
     dom.audioPlayer.addEventListener('play', () => {
         updatePlayPauseIcons(true);
         engine.updateMediaSessionPlaybackState(true);
+        syncNativeMediaBar(false);
         refreshCurrentViewList();
     });
 
     dom.audioPlayer.addEventListener('pause', () => {
         updatePlayPauseIcons(false);
         engine.updateMediaSessionPlaybackState(false);
+        syncNativeMediaBar(false);
         refreshCurrentViewList();
     });
 
@@ -1898,7 +1995,8 @@ document.addEventListener('DOMContentLoaded', () => {
     attachListeners();
     registerServiceWorker();
 
-    // Escuta áudios abertos do WhatsApp / arquivos do celular
+    // Escuta áudios abertos do WhatsApp / arquivos do celular e ações da barra de notificações
+    window.__driveMusicMediaAction = handleNativeMediaAction;
     window.addEventListener('drivemusic:local-audio', checkPendingLocalTrack);
     checkPendingLocalTrack();
 
