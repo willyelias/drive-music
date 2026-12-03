@@ -1922,6 +1922,20 @@ function attachListeners() {
     // Keyboard shortcuts
     document.addEventListener('keydown', handleGlobalKeydown);
 
+    // Pausa visualizador ao trocar de janela/apps recentes para evitar chiado de áudio no Android
+    const pauseVisualsForBackground = () => engine.stopVisualizer();
+    const resumeVisualsIfVisible = () => {
+        if (!document.hidden && !dom.fullscreenPlayerView.classList.contains('hidden')) {
+            engine.startVisualizer();
+        }
+    };
+    window.addEventListener('blur', pauseVisualsForBackground);
+    window.addEventListener('focus', resumeVisualsIfVisible);
+    document.addEventListener('visibilitychange', () => {
+        if (document.hidden) pauseVisualsForBackground();
+        else resumeVisualsIfVisible();
+    });
+
     // PWA Install Prompt
     window.addEventListener('beforeinstallprompt', (e) => {
         e.preventDefault();

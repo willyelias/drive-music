@@ -63,6 +63,7 @@ public class MainActivity extends Activity {
     private final ConcurrentHashMap<String, LocalAudioEntry> localAudioMap = new ConcurrentHashMap<>();
     private volatile String pendingLocalTrackJson = null;
     private volatile boolean pageLoaded = false;
+    private volatile boolean isCurrentlyPlaying = false;
 
     private FrameLayout rootContainer;
     private WebView mainWebView;
@@ -304,6 +305,7 @@ public class MainActivity extends Activity {
                 double speed,
                 String artworkBase64
         ) {
+            isCurrentlyPlaying = isPlaying;
             Intent svc = new Intent(MainActivity.this, MediaPlaybackService.class);
             svc.setAction(MediaPlaybackService.ACTION_UPDATE);
             svc.putExtra(MediaPlaybackService.EXTRA_TITLE, title != null ? title : "Drive Music");
@@ -330,6 +332,7 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void stopMediaService() {
+            isCurrentlyPlaying = false;
             Intent svc = new Intent(MainActivity.this, MediaPlaybackService.class);
             svc.setAction(MediaPlaybackService.ACTION_CLOSE);
             try {
@@ -506,6 +509,11 @@ public class MainActivity extends Activity {
         }
         if (mainWebView != null && mainWebView.canGoBack()) {
             mainWebView.goBack();
+            return;
+        }
+        // Mantém a música tocando em segundo plano ao voltar para o WhatsApp ou outro app
+        if (isCurrentlyPlaying) {
+            moveTaskToBack(true);
             return;
         }
         super.onBackPressed();

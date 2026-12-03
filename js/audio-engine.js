@@ -74,8 +74,12 @@ export class AudioEngine {
         if (!AudioCtx) return false;
 
         try {
-            // latencyHint: 'playback' elimina travamentos/glitches de buffer no Android WebView
-            this.ctx = new AudioCtx({ latencyHint: 'playback' });
+            // Buffer explícito (~120ms) evita chiados/travamentos ao abrir apps recentes ou trocar de janela no Android
+            try {
+                this.ctx = new AudioCtx({ latencyHint: 0.12 });
+            } catch {
+                this.ctx = new AudioCtx({ latencyHint: 'playback' });
+            }
             this.sourceNode = this.ctx.createMediaElementSource(this.audio);
 
             // Pré-amplificador com compensação automática de headroom
@@ -255,8 +259,12 @@ export class AudioEngine {
         const canvas = this.visualizerCanvas;
         const ctx2d = canvas.getContext('2d');
 
+        let cachedGrad = null;
+        let cachedGradKey = '';
+
         const draw = () => {
             this.visualizerRaf = requestAnimationFrame(draw);
+            if (document.hidden) return;
 
             const dpr = Math.min(window.devicePixelRatio || 1, 2);
             const width = canvas.clientWidth;
@@ -266,6 +274,7 @@ export class AudioEngine {
             if (canvas.width !== width * dpr || canvas.height !== height * dpr) {
                 canvas.width = width * dpr;
                 canvas.height = height * dpr;
+                cachedGrad = null;
             }
 
             ctx2d.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -280,11 +289,15 @@ export class AudioEngine {
                 this.analyser.getByteFrequencyData(this.freqData);
             }
 
-            const grad = ctx2d.createLinearGradient(0, height, 0, 0);
-            grad.addColorStop(0, `rgba(${r}, ${g}, ${b}, 0.25)`);
-            grad.addColorStop(0.55, `rgba(${r}, ${g}, ${b}, 0.85)`);
-            grad.addColorStop(1, '#ffffff');
-            ctx2d.fillStyle = grad;
+            const gradKey = `${r},${g},${b},${height}`;
+            if (!cachedGrad || cachedGradKey !== gradKey) {
+                cachedGrad = ctx2d.createLinearGradient(0, height, 0, 0);
+                cachedGrad.addColorStop(0, `rgba(${r}, ${g}, ${b}, 0.25)`);
+                cachedGrad.addColorStop(0.55, `rgba(${r}, ${g}, ${b}, 0.85)`);
+                cachedGrad.addColorStop(1, '#ffffff');
+                cachedGradKey = gradKey;
+            }
+            ctx2d.fillStyle = cachedGrad;
 
             for (let i = 0; i < barCount; i++) {
                 const binIndex = Math.min(
@@ -420,7 +433,7 @@ export class AudioEngine {
         if (artworkUrl) {
             artwork.push({ src: artworkUrl, sizes: '512x512', type: 'image/jpeg' });
         } else {
-            artwork.push({ src: './icon.svg', sizes: '512x512', type: 'image/svg+xml' });
+            artwork.push({ src: './icon-512.png', sizes: '512x512', type: 'image/png' });
         }
 
         try {

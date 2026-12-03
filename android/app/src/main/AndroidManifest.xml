@@ -21,7 +21,8 @@
             android:name=".MainActivity"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize"
             android:exported="true"
-            android:launchMode="singleTop">
+            android:launchMode="singleTask"
+            android:taskAffinity="com.drivemusic.app.task">
 
             <!-- Ícone no Launcher -->
             <intent-filter>

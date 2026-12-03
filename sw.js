@@ -1,9 +1,10 @@
-const CACHE_NAME = 'drive-music-shell-v2';
+const CACHE_NAME = 'drive-music-shell-v3';
 const SHELL_ASSETS = [
   './',
   './index.html',
   './manifest.json',
-  './icon.svg',
+  './icon-192.png',
+  './icon-512.png',
   './favicon.ico',
   './css/styles.css',
   './js/store.js',

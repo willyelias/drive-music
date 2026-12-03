@@ -12,8 +12,8 @@ android {
         applicationId = "com.drivemusic.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "2.3.0"
+        versionCode = 6
+        versionName = "2.4.0"
     }
 
     buildTypes {
@@ -30,7 +30,7 @@ android {
 
 val syncWebAssets by tasks.registering(Copy::class) {
     from(rootProject.projectDir.parentFile) {
-        include("index.html", "manifest.json", "icon.svg", "favicon.ico", "css/**", "js/**")
+        include("index.html", "manifest.json", "icon.svg", "icon-192.png", "icon-512.png", "favicon.ico", "css/**", "js/**")
     }
     into(layout.projectDirectory.dir("src/main/assets/www"))
 }
