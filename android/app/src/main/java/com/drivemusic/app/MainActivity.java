@@ -40,11 +40,8 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        configureSystemBars();
-
         rootContainer = new FrameLayout(this);
         rootContainer.setBackgroundColor(Color.parseColor("#09090b"));
-        applySystemBarInsets(rootContainer);
 
         mainWebView = new WebView(this);
         mainWebView.setBackgroundColor(Color.parseColor("#09090b"));
@@ -63,14 +60,17 @@ public class MainActivity extends Activity {
         ));
 
         setContentView(rootContainer);
+        configureSystemBars();
+        applySystemBarInsets(rootContainer);
         mainWebView.loadUrl(APP_URL);
     }
 
     private void configureSystemBars() {
         Window window = getWindow();
+        if (window == null) return;
         window.setStatusBarColor(Color.parseColor("#09090b"));
         window.setNavigationBarColor(Color.parseColor("#09090b"));
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && window.getDecorView() != null) {
             WindowInsetsController controller = window.getInsetsController();
             if (controller != null) {
                 controller.setSystemBarsAppearance(0, WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS);
