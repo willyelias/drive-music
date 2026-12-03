@@ -1,6 +1,10 @@
 .DS_Store
 Thumbs.db
 *.log
+.env
+.env.*
+!.env.example
+js/config.local.js
 .vscode/
 .idea/
 android/.gradle/

@@ -1023,6 +1023,7 @@ function syncNativeMediaBar(includeArtwork = false) {
 }
 
 function handleNativeMediaAction(action, value) {
+    if (typeof action !== 'string') return;
     if (action === 'play') {
         if (dom.audioPlayer.src) {
             engine.initAudioGraph();
@@ -1037,8 +1038,10 @@ function handleNativeMediaAction(action, value) {
     } else if (action === 'next') {
         playNextTrack();
     } else if (action === 'seek') {
-        const sec = Number(value) / 1000;
-        if (!isNaN(sec) && !isNaN(dom.audioPlayer.duration)) {
+        const numericVal = Number(value);
+        if (!Number.isFinite(numericVal) || numericVal < 0) return;
+        const sec = numericVal / 1000;
+        if (!isNaN(dom.audioPlayer.duration) && isFinite(dom.audioPlayer.duration)) {
             dom.audioPlayer.currentTime = Math.max(0, Math.min(dom.audioPlayer.duration, sec));
             engine.updateMediaSessionPosition();
             syncNativeMediaBar(false);

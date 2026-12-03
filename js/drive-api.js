@@ -6,8 +6,10 @@
 // - Validação estrita de IDs (/^[a-zA-Z0-9_\-]+$/) e sanitização de queries
 // =========================================================================
 
-const CLIENT_ID = '166684093679-3gqdk86oi4ov7gq12a18si557s2bnscn.apps.googleusercontent.com';
-const SCOPES = 'https://www.googleapis.com/auth/drive.readonly';
+import { GOOGLE_CLIENT_ID, GOOGLE_SCOPES } from './config.js';
+
+const CLIENT_ID = GOOGLE_CLIENT_ID;
+const SCOPES = GOOGLE_SCOPES;
 
 export const SUPPORTED_AUDIO_TYPES = [
     'audio/mpeg',
@@ -96,9 +98,7 @@ export const DriveAPI = {
 
                         accessToken = tokenResponse.access_token;
 
-                        if (window.AndroidBridge && typeof window.AndroidBridge.onLoginSuccess === 'function') {
-                            window.AndroidBridge.onLoginSuccess();
-                        } else if (onSignedIn) {
+                        if (onSignedIn) {
                             onSignedIn();
                         }
                     }

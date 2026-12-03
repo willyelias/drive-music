@@ -49,7 +49,10 @@ public class MainActivity extends Activity {
     private static final String APP_URL = "https://" + APP_HOST + "/";
     private static final String LOCAL_AUDIO_PREFIX = "/__local_audio__/";
     private static final String DEVICE_AUDIO_PREFIX = "/__device_audio__/";
+    private static final String APP_CSP = "default-src 'self'; script-src 'self' https://accounts.google.com https://apis.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; connect-src 'self' https://www.googleapis.com https://accounts.google.com; media-src 'self' blob: https://www.googleapis.com; img-src 'self' data: blob: https://*.googleusercontent.com; frame-src https://accounts.google.com; worker-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self';";
     private static final long MAX_LOCAL_AUDIO_BYTES = 150L * 1024L * 1024L;
+    private static final int MAX_ARTWORK_B64_CHARS = 262_144;
+    private static final int MAX_METADATA_TEXT_LEN = 200;
     private static final int REQ_POST_NOTIFICATIONS = 4001;
     private static final int REQ_READ_AUDIO = 4002;
 
@@ -68,6 +71,7 @@ public class MainActivity extends Activity {
     private final ConcurrentHashMap<String, LocalAudioEntry> localAudioMap = new ConcurrentHashMap<>();
     private volatile String pendingLocalTrackJson = null;
     private volatile boolean pageLoaded = false;
+    private volatile boolean mainFrameOnTrustedOrigin = false;
     private volatile boolean isCurrentlyPlaying = false;
 
     private FrameLayout rootContainer;
@@ -292,7 +296,46 @@ public class MainActivity extends Activity {
         }).start();
     }
 
+    private boolean isSafeExternalAudioUri(Uri uri) {
+        if (uri == null) return false;
+        String scheme = uri.getScheme();
+        if ("content".equalsIgnoreCase(scheme)) {
+            String authority = uri.getAuthority();
+            if (authority == null || authority.trim().isEmpty()) return false;
+            // Bloqueia tentativas de leitura de providers internos do próprio app
+            if (authority.startsWith(getPackageName())) return false;
+            return true;
+        }
+        if ("file".equalsIgnoreCase(scheme)) {
+            String rawPath = uri.getPath();
+            if (rawPath == null || rawPath.trim().isEmpty()) return false;
+            try {
+                String canonical = new File(rawPath).getCanonicalPath();
+                String appDataDir = new File(getApplicationInfo().dataDir).getCanonicalPath();
+                String filesDir = getFilesDir().getCanonicalPath();
+                String cacheDir = getCacheDir().getCanonicalPath();
+                if (canonical.startsWith(appDataDir)
+                        || canonical.startsWith(filesDir)
+                        || canonical.startsWith(cacheDir)
+                        || canonical.startsWith("/data/")
+                        || canonical.startsWith("/proc/")
+                        || canonical.startsWith("/sys/")
+                        || canonical.startsWith("/etc/")
+                        || canonical.startsWith("/dev/")) {
+                    return false;
+                }
+                return true;
+            } catch (IOException e) {
+                return false;
+            }
+        }
+        return false;
+    }
+
     private String ingestLocalAudio(Uri uri, String intentMime) {
+        if (!isSafeExternalAudioUri(uri)) {
+            return null;
+        }
         String displayName = "Áudio recebido.mp3";
         long size = 0L;
 
@@ -368,9 +411,20 @@ public class MainActivity extends Activity {
 
     private void cleanupOldCacheFiles(File cacheDir) {
         File[] files = cacheDir.listFiles();
-        if (files == null || files.length < 3) return;
-        for (File f : files) {
-            if (System.currentTimeMillis() - f.lastModified() > 5 * 60 * 1000L) {
+        if (files == null || files.length < 2) return;
+        java.util.Arrays.sort(files, (a, b) -> Long.compare(b.lastModified(), a.lastModified()));
+        for (int i = 2; i < files.length; i++) {
+            //noinspection ResultOfMethodCallIgnored
+            files[i].delete();
+        }
+    }
+
+    private void purgeSharedAudioCache() {
+        localAudioMap.clear();
+        File cacheDir = new File(getCacheDir(), "shared_audio");
+        File[] files = cacheDir.listFiles();
+        if (files != null) {
+            for (File f : files) {
                 //noinspection ResultOfMethodCallIgnored
                 f.delete();
             }
@@ -402,9 +456,18 @@ public class MainActivity extends Activity {
         return "audio/mpeg";
     }
 
+    private static String clampMetadataText(String value, String fallback) {
+        if (value == null || value.trim().isEmpty()) return fallback;
+        String trimmed = value.trim();
+        return trimmed.length() > MAX_METADATA_TEXT_LEN
+                ? trimmed.substring(0, MAX_METADATA_TEXT_LEN)
+                : trimmed;
+    }
+
     private class DriveMusicNativeBridge {
         @JavascriptInterface
         public String consumePendingLocalTrack() {
+            if (!mainFrameOnTrustedOrigin) return "";
             String json = pendingLocalTrackJson;
             pendingLocalTrackJson = null;
             return json != null ? json : "";
@@ -412,11 +475,13 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public boolean hasDeviceAudioPermission() {
+            if (!mainFrameOnTrustedOrigin) return false;
             return isDeviceAudioPermissionGranted();
         }
 
         @JavascriptInterface
         public void requestDeviceAudioPermission() {
+            if (!mainFrameOnTrustedOrigin) return;
             runOnUiThread(() -> {
                 if (!isDeviceAudioPermissionGranted()) {
                     requestPermissions(new String[]{getDeviceAudioPermissionName()}, REQ_READ_AUDIO);
@@ -431,6 +496,7 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public String listDeviceAudio() {
+            if (!mainFrameOnTrustedOrigin) return "[]";
             return queryDeviceAudioJson();
         }
 
@@ -445,17 +511,18 @@ public class MainActivity extends Activity {
                 double speed,
                 String artworkBase64
         ) {
+            if (!mainFrameOnTrustedOrigin) return;
             isCurrentlyPlaying = isPlaying;
             Intent svc = new Intent(MainActivity.this, MediaPlaybackService.class);
             svc.setAction(MediaPlaybackService.ACTION_UPDATE);
-            svc.putExtra(MediaPlaybackService.EXTRA_TITLE, title != null ? title : "Drive Music");
-            svc.putExtra(MediaPlaybackService.EXTRA_ARTIST, artist != null ? artist : "Google Drive");
-            svc.putExtra(MediaPlaybackService.EXTRA_ALBUM, album != null ? album : "Drive Music");
+            svc.putExtra(MediaPlaybackService.EXTRA_TITLE, clampMetadataText(title, "Drive Music"));
+            svc.putExtra(MediaPlaybackService.EXTRA_ARTIST, clampMetadataText(artist, "Google Drive"));
+            svc.putExtra(MediaPlaybackService.EXTRA_ALBUM, clampMetadataText(album, "Drive Music"));
             svc.putExtra(MediaPlaybackService.EXTRA_IS_PLAYING, isPlaying);
             svc.putExtra(MediaPlaybackService.EXTRA_POSITION, Math.max(0L, Math.round(positionSec * 1000.0)));
             svc.putExtra(MediaPlaybackService.EXTRA_DURATION, Math.max(0L, Math.round(durationSec * 1000.0)));
             svc.putExtra(MediaPlaybackService.EXTRA_SPEED, (float) Math.max(0.5, Math.min(2.0, speed)));
-            if (artworkBase64 != null) {
+            if (artworkBase64 != null && artworkBase64.length() <= MAX_ARTWORK_B64_CHARS) {
                 svc.putExtra(MediaPlaybackService.EXTRA_ARTWORK_B64, artworkBase64);
             }
 
@@ -472,6 +539,7 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void stopMediaService() {
+            if (!mainFrameOnTrustedOrigin) return;
             isCurrentlyPlaying = false;
             Intent svc = new Intent(MainActivity.this, MediaPlaybackService.class);
             svc.setAction(MediaPlaybackService.ACTION_CLOSE);
@@ -516,15 +584,49 @@ public class MainActivity extends Activity {
         settings.setJavaScriptCanOpenWindowsAutomatically(true);
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
+        settings.setGeolocationEnabled(false);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+    }
+
+    private boolean isTrustedAppUrl(Uri uri) {
+        return uri != null
+                && "https".equalsIgnoreCase(uri.getScheme())
+                && APP_HOST.equalsIgnoreCase(uri.getHost());
+    }
+
+    private boolean isAllowedOAuthPopupUrl(Uri uri) {
+        if (uri == null || !"https".equalsIgnoreCase(uri.getScheme())) return false;
+        String host = uri.getHost();
+        if (host == null) return false;
+        String lower = host.toLowerCase();
+        return APP_HOST.equals(lower)
+                || "accounts.google.com".equals(lower)
+                || "accounts.youtube.com".equals(lower)
+                || lower.endsWith(".google.com")
+                || lower.endsWith(".gstatic.com")
+                || lower.endsWith(".googleusercontent.com");
     }
 
     private class LocalAssetWebViewClient extends WebViewClient {
         @Override
+        public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+            Uri uri = request != null ? request.getUrl() : null;
+            // Bloqueia navegação do frame principal para origens fora do app
+            return !isTrustedAppUrl(uri);
+        }
+
+        @Override
+        public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+            super.onPageStarted(view, url, favicon);
+            mainFrameOnTrustedOrigin = url != null && url.startsWith(APP_URL);
+        }
+
+        @Override
         public void onPageFinished(WebView view, String url) {
             super.onPageFinished(view, url);
-            pageLoaded = true;
-            if (pendingLocalTrackJson != null) {
+            mainFrameOnTrustedOrigin = url != null && url.startsWith(APP_URL);
+            pageLoaded = mainFrameOnTrustedOrigin;
+            if (mainFrameOnTrustedOrigin && pendingLocalTrackJson != null) {
                 view.evaluateJavascript(
                         "window.dispatchEvent(new Event('drivemusic:local-audio'));",
                         null
@@ -535,16 +637,16 @@ public class MainActivity extends Activity {
         @Override
         public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
             Uri uri = request.getUrl();
-            if (uri != null && APP_HOST.equalsIgnoreCase(uri.getHost())) {
+            if (isTrustedAppUrl(uri)) {
                 String path = uri.getPath();
                 if (path == null || path.isEmpty() || "/".equals(path)) {
                     path = "/index.html";
                 }
 
-                // Serve áudios da biblioteca local do celular (MediaStore) via mesmo domínio
+                // Serve áudios da biblioteca local do celular (MediaStore) somente para a origem confiável
                 if (path.startsWith(DEVICE_AUDIO_PREFIX)) {
                     String idStr = path.substring(DEVICE_AUDIO_PREFIX.length());
-                    if (idStr.matches("^[0-9]+$") && isDeviceAudioPermissionGranted()) {
+                    if (mainFrameOnTrustedOrigin && idStr.matches("^[0-9]+$") && isDeviceAudioPermissionGranted()) {
                         try {
                             long mediaId = Long.parseLong(idStr);
                             Uri audioUri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, mediaId);
@@ -554,6 +656,7 @@ public class MainActivity extends Activity {
                             if (input != null) {
                                 Map<String, String> headers = new HashMap<>();
                                 headers.put("Cache-Control", "no-store");
+                                headers.put("X-Content-Type-Options", "nosniff");
                                 return new WebResourceResponse(mimeType, null, 200, "OK", headers, input);
                             }
                         } catch (Exception ignored) {
@@ -563,16 +666,17 @@ public class MainActivity extends Activity {
                     return null;
                 }
 
-                // Serve áudio compartilhado do WhatsApp / aparelho via mesmo domínio (seguro)
+                // Serve áudio compartilhado do WhatsApp / aparelho somente para a origem confiável
                 if (path.startsWith(LOCAL_AUDIO_PREFIX)) {
                     String token = path.substring(LOCAL_AUDIO_PREFIX.length());
-                    if (token.matches("^[a-fA-F0-9]+$")) {
+                    if (mainFrameOnTrustedOrigin && token.matches("^[a-fA-F0-9]+$")) {
                         LocalAudioEntry entry = localAudioMap.get(token);
                         if (entry != null && entry.file.exists()) {
                             try {
                                 FileInputStream fis = new FileInputStream(entry.file);
                                 Map<String, String> headers = new HashMap<>();
                                 headers.put("Cache-Control", "no-store");
+                                headers.put("X-Content-Type-Options", "nosniff");
                                 headers.put("Content-Length", String.valueOf(entry.file.length()));
                                 return new WebResourceResponse(entry.mimeType, null, 200, "OK", headers, fis);
                             } catch (IOException ignored) {
@@ -584,7 +688,7 @@ public class MainActivity extends Activity {
                 }
 
                 // Evita path traversal fora de assets/www
-                if (path.contains("..")) {
+                if (path.contains("..") || path.contains("\\")) {
                     return null;
                 }
                 String assetPath = "www" + path;
@@ -593,6 +697,11 @@ public class MainActivity extends Activity {
                     String mimeType = guessMimeType(assetPath);
                     Map<String, String> headers = new HashMap<>();
                     headers.put("Cache-Control", "no-cache");
+                    headers.put("X-Content-Type-Options", "nosniff");
+                    headers.put("Referrer-Policy", "strict-origin-when-cross-origin");
+                    if ("text/html".equals(mimeType)) {
+                        headers.put("Content-Security-Policy", APP_CSP);
+                    }
                     return new WebResourceResponse(mimeType, "UTF-8", 200, "OK", headers, input);
                 } catch (IOException ignored) {
                     // Fallback para rede caso algum asset não exista localmente
@@ -605,6 +714,7 @@ public class MainActivity extends Activity {
     private class PopupWebChromeClient extends WebChromeClient {
         @Override
         public boolean onCreateWindow(WebView view, boolean isDialog, boolean isUserGesture, Message resultMsg) {
+            if (!mainFrameOnTrustedOrigin) return false;
             closePopupWebView();
 
             popupWebView = new WebView(MainActivity.this);
@@ -612,7 +722,13 @@ public class MainActivity extends Activity {
             configureWebViewSettings(popupWebView.getSettings());
             CookieManager.getInstance().setAcceptThirdPartyCookies(popupWebView, true);
 
-            popupWebView.setWebViewClient(new WebViewClient());
+            popupWebView.setWebViewClient(new WebViewClient() {
+                @Override
+                public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest request) {
+                    Uri target = request != null ? request.getUrl() : null;
+                    return !isAllowedOAuthPopupUrl(target);
+                }
+            });
             popupWebView.setWebChromeClient(new WebChromeClient() {
                 @Override
                 public void onCloseWindow(WebView window) {
@@ -692,6 +808,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        purgeSharedAudioCache();
         Intent svc = new Intent(this, MediaPlaybackService.class);
         svc.setAction(MediaPlaybackService.ACTION_CLOSE);
         try {

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'drive-music-shell-v3';
+const CACHE_NAME = 'drive-music-shell-v4';
 const SHELL_ASSETS = [
   './',
   './index.html',
@@ -7,6 +7,7 @@ const SHELL_ASSETS = [
   './icon-512.png',
   './favicon.ico',
   './css/styles.css',
+  './js/config.js',
   './js/store.js',
   './js/metadata.js',
   './js/drive-api.js',
@@ -37,13 +38,18 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return;
 
   const url = new URL(request.url);
-  // Nunca cacheia APIs do Google, OAuth ou blobs de áudio autenticados
+  // Nunca cacheia APIs externas, OAuth nem fluxos privados de áudio do aparelho/WhatsApp
   if (url.origin !== self.location.origin) return;
+  if (url.pathname.startsWith('/__local_audio__/') || url.pathname.startsWith('/__device_audio__/')) {
+    return;
+  }
 
   event.respondWith(
     fetch(request)
       .then((response) => {
-        if (response && response.ok && response.type === 'basic') {
+        const contentType = response?.headers?.get('content-type') || '';
+        const isAudio = contentType.startsWith('audio/');
+        if (response && response.ok && response.type === 'basic' && !isAudio) {
           const copy = response.clone();
           caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
         }

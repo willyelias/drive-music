@@ -214,8 +214,11 @@ public class MediaPlaybackService extends Service {
         stopSelf();
     }
 
+    private static final int MAX_ARTWORK_B64_CHARS = 262_144;
+    private static final int MAX_ARTWORK_DIM_PX = 1024;
+
     private void updateArtworkBitmap(String artworkB64) {
-        if (artworkB64.isEmpty()) {
+        if (artworkB64.isEmpty() || artworkB64.length() > MAX_ARTWORK_B64_CHARS) {
             lastArtworkHash = "";
             currentArtwork = null;
             return;
@@ -229,6 +232,17 @@ public class MediaPlaybackService extends Service {
             int commaIdx = raw.indexOf(',');
             if (commaIdx >= 0) raw = raw.substring(commaIdx + 1);
             byte[] bytes = Base64.decode(raw, Base64.DEFAULT);
+
+            BitmapFactory.Options bounds = new BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.length, bounds);
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0
+                    || bounds.outWidth > MAX_ARTWORK_DIM_PX
+                    || bounds.outHeight > MAX_ARTWORK_DIM_PX) {
+                currentArtwork = null;
+                return;
+            }
+
             Bitmap decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
             if (decoded != null) {
                 currentArtwork = decoded;
