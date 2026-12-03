@@ -1,38 +1,59 @@
 # Drive Music 🎵
 
-Aplicação web para ouvir músicas armazenadas diretamente no seu Google Drive, com interface moderna e reprodutor de áudio integrado.
+Reprodutor de áudio web moderno (inspirado em **Spotify** e **Plexamp**) conectado diretamente ao seu **Google Drive**, 100% estático, instalável como PWA e blindado com cabeçalhos de segurança CSP.
 
 ## ✨ Recursos
 
-- 🔐 **Autenticação Segura**: Conexão com Google Drive usando Google Identity Services (OAuth 2.0).
-- 📁 **Navegação em Pastas**: Navegue pelas pastas do seu Google Drive com facilidade.
-- 🎧 **Player de Música Completo**:
-  - Reprodução contínua e suporte a fila de faixas.
-  - Modo Aleatório (*Shuffle*) e Repetição (*Repeat*).
-  - Visualização em Mini Player fixo e Player em Tela Cheia (*Fullscreen*).
-- 📱 **Design Responsivo**: Interface escura construída com Tailwind CSS, adaptável para celulares e computadores.
-- 🎼 **Formatos Suportados**: MP3, WAV, M4A, AAC, OGG, FLAC.
+### Interface & Experiência Nativa
+- 🎨 **Visual Spotify / Plexamp**: Tema escuro moderno com barra lateral no desktop, navegação inferior no mobile e **degradê ambiente dinâmico** extraído automaticamente da capa do álbum.
+- 📱 **PWA Instalável**: Manifesto e Service Worker configurados para instalação no Android, iOS e Desktop.
+- 🎧 **Media Session API**: Controle de reprodução na tela de bloqueio, notificações do sistema, fones Bluetooth e multimídia automotiva (com capa e barra de progresso).
+- ⌨️ **Atalhos de Teclado**: `Espaço` (Play/Pause), `←/→` (±5s), `Shift+←/→` (Anterior/Próxima), `↑/↓` (Volume), `M` (Mudo), `S` (Aleatório), `R` (Repetir), `E` (Equalizador), `F` (Tela Cheia), `/` (Buscar) e `?` (Ajuda).
 
-## 🚀 Como Executar
+### Áudio Avançado (Web Audio API)
+- 🎛️ **Equalizador Gráfico de 10 Bandas** (`32Hz` a `16kHz`) com 9 presets (*Flat, Bass Boost, Rock, Pop, Jazz, Eletrônica, Vocal/Podcast, Acústico, Clássica*) e ajuste manual persistido.
+- 📊 **Visualizador de Espectro em Tempo Real** em Canvas no modo Tela Cheia.
+- ⏱️ **Sleep Timer** (10 a 60 min ou *Fim da faixa atual*) e **Controle de Velocidade** (`0.5x` a `2x`).
+- ⚡ **Pré-carregamento da Próxima Faixa** (*Prefetch*) com gerenciamento de memória LRU para troca rápida.
 
-Como se trata de uma aplicação estática (*Single Page Application*), não é necessário backend:
+### Biblioteca Inteligente
+- 🖼️ **Leitor Nativo de Metadados (ID3v2 & M4A)**: Extrai título, artista, álbum e capa embutida diretamente do arquivo, além de detectar `cover.jpg` / `folder.jpg` na pasta.
+- 🔍 **Busca Global no Drive** e filtro/ordenação instantânea dentro da pasta atual.
+- ❤️ **Favoritos**, **Playlists Personalizadas** (criar, renomear, excluir, salvar fila como playlist), **Histórico Recente** e **Continuar Ouvindo** (retomada automática de onde parou).
+- 📋 **Fila Completa**: Arrastar e soltar (*Drag & Drop*) ou setas para reordenar, remover faixas, *Tocar a seguir*, *Repetir Todas* e *Repetir 1*.
 
-1. Abra o arquivo `index.html` em qualquer navegador ou utilize um servidor local (ex: Live Server do VS Code ou `python -m http.server 8000`).
-2. Conecte sua conta do Google com permissão somente leitura para acessar os arquivos de áudio do Drive.
+## 🛡️ Segurança
 
-## ⚙️ Configuração do Google Cloud (OAuth)
+- **Zero scripts inline** — `Content-Security-Policy` estrita (`script-src 'self' https://accounts.google.com https://apis.google.com`).
+- **Blindagem DOM-XSS** — renderização segura com `textContent` e `createElement`.
+- **Token OAuth efêmero** — armazenado apenas em `sessionStorage` com revogação assíncrona real ao sair.
+- **Validação de parâmetros** — sanitização estrita de IDs e queries enviadas à API do Google Drive.
 
-O aplicativo utiliza um Client ID do Google Cloud Console para acessar a API do Google Drive em modo somente leitura (`https://www.googleapis.com/auth/drive.readonly`).
+## 📁 Estrutura do Projeto
 
-Caso você queira utilizar seu próprio Client ID:
-1. Acesse o [Google Cloud Console](https://console.cloud.google.com/).
-2. Crie um projeto e ative a **Google Drive API**.
-3. Em **Credenciais**, crie um **ID do cliente OAuth 2.0** (Aplicativo Web) e adicione o domínio ou localhost nas *Origens JavaScript autorizadas*.
-4. Atualize a constante `CLIENT_ID` dentro de `index.html`.
+```text
+drive-music/
+├── index.html          # Interface semântica SPA
+├── manifest.json       # Manifesto PWA
+├── sw.js               # Service Worker (cache apenas do App Shell)
+├── icon.svg            # Ícone vetorial
+├── css/styles.css      # Design system responsivo (Spotify / Plexamp)
+├── js/
+│   ├── app.js          # Controlador de UI, Fila, Modais e Atalhos
+│   ├── audio-engine.js # Equalizador 10 bandas, Visualizador, Sleep Timer e Media Session
+│   ├── drive-api.js    # OAuth GIS + Cliente Drive API v3 + Prefetch LRU
+│   ├── metadata.js     # Parser ID3v2/M4A + Extrator de cor dominante
+│   └── store.js        # Persistência de Favoritos, Playlists e Preferências
+├── _headers            # Cabeçalhos HTTP de segurança (Netlify / Cloudflare Pages)
+└── netlify.toml        # Configuração de headers no Netlify
+```
 
-## 🌐 Deploy
+## 🚀 Como Executar Localmente
 
-Pode ser hospedado gratuitamente no:
-- [Netlify](https://www.netlify.com/) (arrastando a pasta ou conectando ao GitHub)
-- [GitHub Pages](https://pages.github.com/)
-- [Vercel](https://vercel.com/)
+Por usar ES Modules e Service Worker, execute com qualquer servidor HTTP estático:
+
+```bash
+python -m http.server 8080
+```
+
+Depois acesse `http://localhost:8080` *(lembre-se de autorizar `http://localhost:8080` nas Origens JavaScript do seu Client ID OAuth no Google Cloud Console)*.
