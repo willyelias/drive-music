@@ -1,10 +1,44 @@
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+
+    <!-- Left soundwave bars -->
     <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M71,32L46,37.5L46,66.2C44.1,65.1 41.8,64.6 39.4,65C34.7,65.8 31.3,70.1 31.8,74.8C32.3,79.5 36.5,83 41.2,82.6C45.9,82.2 49.6,78.2 49.6,73.4L49.6,49.8L67.4,45.9L67.4,61.6C65.5,60.5 63.2,60 60.8,60.4C56.1,61.2 52.7,65.5 53.2,70.2C53.7,74.9 57.9,78.4 62.6,78C67.3,77.6 71,73.6 71,68.8L71,32Z" />
+        android:pathData="M24,46.5 C24,45.1 25.1,44 26.5,44 C27.9,44 29,45.1 29,46.5 L29,61.5 C29,62.9 27.9,64 26.5,64 C25.1,64 24,62.9 24,61.5 Z"
+        android:fillColor="#B322D3EE" />
+    <path
+        android:pathData="M32,39.5 C32,38.1 33.1,37 34.5,37 C35.9,37 37,38.1 37,39.5 L37,68.5 C37,69.9 35.9,71 34.5,71 C33.1,71 32,69.9 32,68.5 Z"
+        android:fillColor="#E61DB954" />
+
+    <!-- Right soundwave bars -->
+    <path
+        android:pathData="M71,39.5 C71,38.1 72.1,37 73.5,37 C74.9,37 76,38.1 76,39.5 L76,68.5 C76,69.9 74.9,71 73.5,71 C72.1,71 71,69.9 71,68.5 Z"
+        android:fillColor="#E61DB954" />
+    <path
+        android:pathData="M79,46.5 C79,45.1 80.1,44 81.5,44 C82.9,44 84,45.1 84,46.5 L84,61.5 C84,62.9 82.9,64 81.5,64 C80.1,64 79,62.9 79,61.5 Z"
+        android:fillColor="#B310B981" />
+
+    <!-- Center Play Emblem with Cyan-to-Emerald Gradient -->
+    <path android:pathData="M44.5,40.4 C44.5,37.8 47.4,36.2 49.6,37.5 L65.8,51.1 C67.8,52.4 67.8,55.6 65.8,56.9 L49.6,70.5 C47.4,71.8 44.5,70.2 44.5,67.6 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="44"
+                android:startY="37"
+                android:endX="68"
+                android:endY="71"
+                android:startColor="#22D3EE"
+                android:centerColor="#1DB954"
+                android:endColor="#10B981" />
+        </aapt:attr>
+    </path>
+
+    <!-- Subtle inner highlight -->
+    <path
+        android:pathData="M48,46.5 L59.5,54 L48,61.5 Z"
+        android:fillColor="#38FFFFFF" />
 </vector>

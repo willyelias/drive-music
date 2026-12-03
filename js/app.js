@@ -121,7 +121,11 @@ function getDisplayMeta(track) {
 }
 
 function isSupportedAudio(item) {
-    return Boolean(item && item.mimeType && SUPPORTED_AUDIO_TYPES.includes(item.mimeType));
+    if (!item) return false;
+    if (item.localUrl && typeof item.localUrl === 'string' && item.localUrl.startsWith('/__local_audio__/')) {
+        return true;
+    }
+    return Boolean(item.mimeType && SUPPORTED_AUDIO_TYPES.includes(item.mimeType));
 }
 
 function shuffleCopy(list) {
@@ -728,7 +732,19 @@ async function playTrackAtIndex(index, seekToSeconds = 0) {
     refreshCurrentViewList();
 
     try {
-        const cached = await DriveAPI.fetchAudioBlob(track.id);
+        const isLocalTrack = Boolean(track.localUrl && track.localUrl.startsWith('/__local_audio__/'));
+        let cached;
+        if (isLocalTrack) {
+            const resp = await fetch(track.localUrl);
+            if (!resp.ok) throw new Error('Falha ao ler áudio local');
+            const blob = await resp.blob();
+            if (dom.audioPlayer.src && dom.audioPlayer.src.startsWith('blob:') && !DriveAPI.getCachedAudio(track.id)) {
+                URL.revokeObjectURL(dom.audioPlayer.src);
+            }
+            cached = { blob, url: URL.createObjectURL(blob), meta: null };
+        } else {
+            cached = await DriveAPI.fetchAudioBlob(track.id);
+        }
         if (loadId !== state.trackLoadSeq) return; // Usuário trocou de faixa durante o download
 
         dom.audioPlayer.src = cached.url;
@@ -750,7 +766,7 @@ async function playTrackAtIndex(index, seekToSeconds = 0) {
         let meta = cached.meta;
         if (!meta) {
             meta = await extractAudioMetadata(cached.blob, track.name, track.folderName || '');
-            DriveAPI.setCachedMetadata(track.id, meta);
+            if (!isLocalTrack) DriveAPI.setCachedMetadata(track.id, meta);
         }
         if (loadId !== state.trackLoadSeq) return;
 
@@ -759,7 +775,7 @@ async function playTrackAtIndex(index, seekToSeconds = 0) {
         track.artist = meta.artist;
         track.album = meta.album;
 
-        const finalArtwork = meta.coverUrl || state.currentFolderCoverUrl || null;
+        const finalArtwork = meta.coverUrl || (!isLocalTrack ? state.currentFolderCoverUrl : null) || null;
         updateNowPlayingUI({
             title: meta.title,
             artist: meta.artist,
@@ -781,11 +797,13 @@ async function playTrackAtIndex(index, seekToSeconds = 0) {
             artworkUrl: finalArtwork
         });
 
-        // Histórico recente + Prefetch silencioso da próxima faixa
-        Store.addRecent(track);
+        // Histórico recente + Prefetch silencioso da próxima faixa (apenas faixas do Drive)
+        if (!isLocalTrack) {
+            Store.addRecent(track);
+            prefetchNextTrack();
+        }
         renderAllQueues();
         refreshCurrentViewList();
-        prefetchNextTrack();
     } catch {
         if (loadId !== state.trackLoadSeq) return;
         updateNowPlayingUI({
@@ -1546,7 +1564,13 @@ function attachListeners() {
             showToast('Aguarde o carregamento do Google Login.');
         }
     });
-    dom.signOutButton.addEventListener('click', () => DriveAPI.signOut());
+    dom.signOutButton.addEventListener('click', () => {
+        if (!DriveAPI.isAuthenticated()) {
+            dom.loginScreen.classList.remove('hidden');
+            return;
+        }
+        DriveAPI.signOut();
+    });
 
     // Navegação Sidebar e Mobile
     document.querySelectorAll('.nav-btn[data-view], .mobile-nav-btn[data-view]').forEach((btn) => {
@@ -1704,12 +1728,12 @@ function attachListeners() {
         dom.currentTime.textContent = curStr;
         dom.fullscreenCurrentTime.textContent = curStr;
 
-        // Persiste ponto de retomada a cada 5s
+        // Persiste ponto de retomada a cada 5s (somente faixas do Drive)
         const now = Date.now();
         if (now - state.lastResumeSaveAt > 5000 && cur > 3) {
             state.lastResumeSaveAt = now;
             const current = getCurrentTrack();
-            if (current) Store.saveResume(current, cur, dur);
+            if (current && !current.localUrl) Store.saveResume(current, cur, dur);
         }
     });
 
@@ -1807,8 +1831,36 @@ function onAuthenticated() {
     dom.loginScreen.classList.add('hidden');
     dom.appShell.classList.remove('hidden');
     dom.mobileNav.classList.remove('hidden');
+    dom.signOutButton.textContent = 'Sair';
     updateSidebarCounts();
     navigateTo('home');
+}
+
+// Reprodução direta de arquivos recebidos do WhatsApp / Android ("Abrir com")
+function checkPendingLocalTrack() {
+    if (!window.DriveMusicNative || typeof window.DriveMusicNative.consumePendingLocalTrack !== 'function') {
+        return;
+    }
+    const raw = window.DriveMusicNative.consumePendingLocalTrack();
+    if (!raw) return;
+
+    try {
+        const track = JSON.parse(raw);
+        if (!track || !track.localUrl || !track.localUrl.startsWith('/__local_audio__/')) return;
+
+        // Abre a interface imediatamente mesmo sem login no Google Drive
+        dom.loginScreen.classList.add('hidden');
+        dom.appShell.classList.remove('hidden');
+        dom.mobileNav.classList.remove('hidden');
+        if (!DriveAPI.isAuthenticated()) {
+            dom.signOutButton.textContent = 'Login Drive';
+        }
+        updateSidebarCounts();
+        startQueuePlayback([track], 0, false);
+        toggleFullscreenPlayer(true);
+    } catch {
+        showToast('Não foi possível abrir o áudio selecionado.');
+    }
 }
 
 function registerServiceWorker() {
@@ -1845,6 +1897,10 @@ document.addEventListener('DOMContentLoaded', () => {
     syncSpeedUI();
     attachListeners();
     registerServiceWorker();
+
+    // Escuta áudios abertos do WhatsApp / arquivos do celular
+    window.addEventListener('drivemusic:local-audio', checkPendingLocalTrack);
+    checkPendingLocalTrack();
 
     // Inicializa Google Identity Services
     DriveAPI.init({

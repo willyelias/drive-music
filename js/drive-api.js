@@ -18,6 +18,8 @@ export const SUPPORTED_AUDIO_TYPES = [
     'audio/x-m4a',
     'audio/aac',
     'audio/ogg',
+    'audio/opus',
+    'application/ogg',
     'audio/flac',
     'audio/x-flac',
     'audio/webm'

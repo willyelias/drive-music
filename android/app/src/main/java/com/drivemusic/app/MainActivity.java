@@ -2,17 +2,21 @@ package com.drivemusic.app;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.content.Intent;
+import android.database.Cursor;
 import android.graphics.Color;
 import android.graphics.Insets;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Message;
+import android.provider.OpenableColumns;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.webkit.CookieManager;
+import android.webkit.JavascriptInterface;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
@@ -21,15 +25,38 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 
+import org.json.JSONObject;
+
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 public class MainActivity extends Activity {
 
     private static final String APP_HOST = "dashing-treacle-c15e25.netlify.app";
     private static final String APP_URL = "https://" + APP_HOST + "/";
+    private static final String LOCAL_AUDIO_PREFIX = "/__local_audio__/";
+    private static final long MAX_LOCAL_AUDIO_BYTES = 150L * 1024L * 1024L;
+
+    private static class LocalAudioEntry {
+        final File file;
+        final String mimeType;
+
+        LocalAudioEntry(File file, String mimeType) {
+            this.file = file;
+            this.mimeType = mimeType;
+        }
+    }
+
+    private final ConcurrentHashMap<String, LocalAudioEntry> localAudioMap = new ConcurrentHashMap<>();
+    private volatile String pendingLocalTrackJson = null;
+    private volatile boolean pageLoaded = false;
 
     private FrameLayout rootContainer;
     private WebView mainWebView;
@@ -51,6 +78,7 @@ public class MainActivity extends Activity {
         cookieManager.setAcceptCookie(true);
         cookieManager.setAcceptThirdPartyCookies(mainWebView, true);
 
+        mainWebView.addJavascriptInterface(new DriveMusicNativeBridge(), "DriveMusicNative");
         mainWebView.setWebViewClient(new LocalAssetWebViewClient());
         mainWebView.setWebChromeClient(new PopupWebChromeClient());
 
@@ -62,7 +90,174 @@ public class MainActivity extends Activity {
         setContentView(rootContainer);
         configureSystemBars();
         applySystemBarInsets(rootContainer);
+
+        handleIncomingIntent(getIntent());
         mainWebView.loadUrl(APP_URL);
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleIncomingIntent(intent);
+    }
+
+    private void handleIncomingIntent(Intent intent) {
+        if (intent == null) return;
+        String action = intent.getAction();
+        Uri audioUri = null;
+
+        if (Intent.ACTION_VIEW.equals(action)) {
+            audioUri = intent.getData();
+        } else if (Intent.ACTION_SEND.equals(action)) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                audioUri = intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri.class);
+            } else {
+                @SuppressWarnings("deprecation")
+                Uri legacyUri = intent.getParcelableExtra(Intent.EXTRA_STREAM);
+                audioUri = legacyUri;
+            }
+        }
+
+        if (audioUri == null) return;
+
+        final Uri targetUri = audioUri;
+        final String intentMime = intent.getType();
+
+        new Thread(() -> {
+            String json = ingestLocalAudio(targetUri, intentMime);
+            if (json == null) return;
+            pendingLocalTrackJson = json;
+            if (pageLoaded) {
+                runOnUiThread(() -> {
+                    if (mainWebView != null) {
+                        mainWebView.evaluateJavascript(
+                                "window.dispatchEvent(new Event('drivemusic:local-audio'));",
+                                null
+                        );
+                    }
+                });
+            }
+        }).start();
+    }
+
+    private String ingestLocalAudio(Uri uri, String intentMime) {
+        String displayName = "Áudio recebido.mp3";
+        long size = 0L;
+
+        try (Cursor cursor = getContentResolver().query(uri, null, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst()) {
+                int nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                int sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE);
+                if (nameIdx >= 0 && !cursor.isNull(nameIdx)) {
+                    String n = cursor.getString(nameIdx);
+                    if (n != null && !n.trim().isEmpty()) displayName = n.trim();
+                }
+                if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) {
+                    size = cursor.getLong(sizeIdx);
+                }
+            }
+        } catch (Exception ignored) {
+            String lastSeg = uri.getLastPathSegment();
+            if (lastSeg != null && !lastSeg.trim().isEmpty()) {
+                displayName = lastSeg.trim();
+            }
+        }
+
+        String mimeType = resolveAudioMimeType(uri, intentMime, displayName);
+
+        File cacheDir = new File(getCacheDir(), "shared_audio");
+        if (!cacheDir.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            cacheDir.mkdirs();
+        }
+        cleanupOldCacheFiles(cacheDir);
+
+        String token = UUID.randomUUID().toString().replace("-", "");
+        File outFile = new File(cacheDir, token + ".bin");
+
+        long copied = 0L;
+        try (InputStream in = getContentResolver().openInputStream(uri);
+             FileOutputStream out = new FileOutputStream(outFile)) {
+            if (in == null) return null;
+            byte[] buffer = new byte[32768];
+            int read;
+            while ((read = in.read(buffer)) != -1) {
+                copied += read;
+                if (copied > MAX_LOCAL_AUDIO_BYTES) {
+                    //noinspection ResultOfMethodCallIgnored
+                    outFile.delete();
+                    return null;
+                }
+                out.write(buffer, 0, read);
+            }
+            out.flush();
+        } catch (Exception e) {
+            //noinspection ResultOfMethodCallIgnored
+            outFile.delete();
+            return null;
+        }
+
+        if (size <= 0L) size = copied;
+        localAudioMap.put(token, new LocalAudioEntry(outFile, mimeType));
+
+        try {
+            JSONObject obj = new JSONObject();
+            obj.put("id", "local_" + token);
+            obj.put("name", displayName);
+            obj.put("mimeType", mimeType);
+            obj.put("size", size);
+            obj.put("localUrl", LOCAL_AUDIO_PREFIX + token);
+            obj.put("folderName", "Áudio do aparelho");
+            return obj.toString();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private void cleanupOldCacheFiles(File cacheDir) {
+        File[] files = cacheDir.listFiles();
+        if (files == null || files.length < 3) return;
+        for (File f : files) {
+            if (System.currentTimeMillis() - f.lastModified() > 5 * 60 * 1000L) {
+                //noinspection ResultOfMethodCallIgnored
+                f.delete();
+            }
+        }
+    }
+
+    private String resolveAudioMimeType(Uri uri, String intentMime, String displayName) {
+        String detected = getContentResolver().getType(uri);
+        String candidate = (detected != null && !detected.isEmpty()) ? detected : intentMime;
+        if (candidate != null) {
+            int semi = candidate.indexOf(';');
+            if (semi > 0) candidate = candidate.substring(0, semi).trim();
+            if (candidate.startsWith("audio/") && !candidate.equals("audio/*")) {
+                return candidate;
+            }
+            if ("application/ogg".equalsIgnoreCase(candidate) || "application/x-ogg".equalsIgnoreCase(candidate)) {
+                return "audio/ogg";
+            }
+        }
+
+        String lower = displayName.toLowerCase();
+        if (lower.endsWith(".mp3")) return "audio/mpeg";
+        if (lower.endsWith(".m4a") || lower.endsWith(".mp4")) return "audio/mp4";
+        if (lower.endsWith(".wav")) return "audio/wav";
+        if (lower.endsWith(".aac")) return "audio/aac";
+        if (lower.endsWith(".ogg") || lower.endsWith(".opus")) return "audio/ogg";
+        if (lower.endsWith(".flac")) return "audio/flac";
+        if (lower.endsWith(".webm")) return "audio/webm";
+        return "audio/mpeg";
+    }
+
+    private class DriveMusicNativeBridge {
+        @JavascriptInterface
+        public String consumePendingLocalTrack() {
+            String json = pendingLocalTrackJson;
+            pendingLocalTrackJson = null;
+            return json != null ? json : "";
+        }
     }
 
     private void configureSystemBars() {
@@ -104,6 +299,18 @@ public class MainActivity extends Activity {
 
     private class LocalAssetWebViewClient extends WebViewClient {
         @Override
+        public void onPageFinished(WebView view, String url) {
+            super.onPageFinished(view, url);
+            pageLoaded = true;
+            if (pendingLocalTrackJson != null) {
+                view.evaluateJavascript(
+                        "window.dispatchEvent(new Event('drivemusic:local-audio'));",
+                        null
+                );
+            }
+        }
+
+        @Override
         public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
             Uri uri = request.getUrl();
             if (uri != null && APP_HOST.equalsIgnoreCase(uri.getHost())) {
@@ -111,6 +318,27 @@ public class MainActivity extends Activity {
                 if (path == null || path.isEmpty() || "/".equals(path)) {
                     path = "/index.html";
                 }
+
+                // Serve áudio compartilhado do WhatsApp / aparelho via mesmo domínio (seguro)
+                if (path.startsWith(LOCAL_AUDIO_PREFIX)) {
+                    String token = path.substring(LOCAL_AUDIO_PREFIX.length());
+                    if (token.matches("^[a-fA-F0-9]+$")) {
+                        LocalAudioEntry entry = localAudioMap.get(token);
+                        if (entry != null && entry.file.exists()) {
+                            try {
+                                FileInputStream fis = new FileInputStream(entry.file);
+                                Map<String, String> headers = new HashMap<>();
+                                headers.put("Cache-Control", "no-store");
+                                headers.put("Content-Length", String.valueOf(entry.file.length()));
+                                return new WebResourceResponse(entry.mimeType, null, 200, "OK", headers, fis);
+                            } catch (IOException ignored) {
+                                return null;
+                            }
+                        }
+                    }
+                    return null;
+                }
+
                 // Evita path traversal fora de assets/www
                 if (path.contains("..")) {
                     return null;

@@ -2,6 +2,8 @@ plugins {
     id("com.android.application")
 }
 
+layout.buildDirectory.set(file("${System.getProperty("java.io.tmpdir")}/drivemusic-android-build/app"))
+
 android {
     namespace = "com.drivemusic.app"
     compileSdk = 35
@@ -10,8 +12,8 @@ android {
         applicationId = "com.drivemusic.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "2.0.0"
+        versionCode = 3
+        versionName = "2.1.0"
     }
 
     buildTypes {

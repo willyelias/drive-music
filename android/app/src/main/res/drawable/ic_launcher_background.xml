@@ -1,13 +1,31 @@
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+    <path android:pathData="M0,0h108v108h-108z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="radial"
+                android:centerX="38"
+                android:centerY="32"
+                android:gradientRadius="84"
+                android:startColor="#1E293B"
+                android:centerColor="#0D131A"
+                android:endColor="#05070A" />
+        </aapt:attr>
+    </path>
+    <!-- Subtle outer audio ring -->
     <path
-        android:fillColor="#14833b"
-        android:pathData="M0,0h108v108h-108z" />
+        android:pathData="M54,14 A40,40 0 1,0 54,94 A40,40 0 1,0 54,14 Z"
+        android:fillColor="#00000000"
+        android:strokeWidth="1.6"
+        android:strokeColor="#381DB954" />
     <path
-        android:fillColor="#1db954"
-        android:pathData="M0,0L108,0L0,108Z" />
+        android:pathData="M54,23 A31,31 0 1,0 54,85 A31,31 0 1,0 54,23 Z"
+        android:fillColor="#141DB954"
+        android:strokeWidth="1"
+        android:strokeColor="#1AFFFFFF" />
 </vector>

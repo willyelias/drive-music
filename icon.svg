@@ -1,16 +1,31 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
   <defs>
-    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#1db954"/>
-      <stop offset="55%" stop-color="#14833b"/>
-      <stop offset="100%" stop-color="#0b1f15"/>
+    <radialGradient id="bgGlow" cx="35%" cy="28%" r="75%">
+      <stop offset="0%" stop-color="#1e293b"/>
+      <stop offset="55%" stop-color="#0d131a"/>
+      <stop offset="100%" stop-color="#05070a"/>
+    </radialGradient>
+    <linearGradient id="accent" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#22d3ee"/>
+      <stop offset="50%" stop-color="#1db954"/>
+      <stop offset="100%" stop-color="#10b981"/>
     </linearGradient>
-    <linearGradient id="note" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#ffffff"/>
-      <stop offset="100%" stop-color="#d1fae5"/>
+    <linearGradient id="ring" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#22d3ee" stop-opacity="0.55"/>
+      <stop offset="100%" stop-color="#1db954" stop-opacity="0.12"/>
     </linearGradient>
   </defs>
-  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
-  <circle cx="256" cy="256" r="176" fill="#000000" fill-opacity="0.18"/>
-  <path d="M352 132c0-11.2-10.3-19.5-21.2-17.1l-124 27.5c-8.2 1.8-14.8 9.1-14.8 17.5v147.8c-10.1-5.8-22.2-8.4-34.8-6.4-25.2 4-43.5 26.8-41.1 52.2 2.4 25.4 24.8 44.3 50.2 42.3 25.6-2 45.7-23.4 45.7-49.2V223.1l112-24.8v86.4c-10.1-5.8-22.2-8.4-34.8-6.4-25.2 4-43.5 26.8-41.1 52.2 2.4 25.4 24.8 44.3 50.2 42.3 25.6-2 45.7-23.4 45.7-49.2V132z" fill="url(#note)"/>
+  <rect width="512" height="512" rx="116" fill="url(#bgGlow)"/>
+  <!-- Concentric vinyl/audio rings -->
+  <circle cx="256" cy="256" r="196" fill="none" stroke="url(#ring)" stroke-width="6"/>
+  <circle cx="256" cy="256" r="154" fill="none" stroke="#ffffff" stroke-opacity="0.07" stroke-width="3"/>
+  <circle cx="256" cy="256" r="114" fill="#1db954" fill-opacity="0.1"/>
+  <!-- Equalizer side bars -->
+  <rect x="116" y="216" width="18" height="80" rx="9" fill="url(#accent)" opacity="0.72"/>
+  <rect x="148" y="178" width="18" height="156" rx="9" fill="url(#accent)" opacity="0.9"/>
+  <rect x="346" y="178" width="18" height="156" rx="9" fill="url(#accent)" opacity="0.9"/>
+  <rect x="378" y="216" width="18" height="80" rx="9" fill="url(#accent)" opacity="0.72"/>
+  <!-- Center play emblem -->
+  <path d="M214 176c0-14 15.2-22.7 27.3-15.6l116 68c11.8 6.9 11.8 24.3 0 31.2l-116 68c-12.1 7.1-27.3-1.6-27.3-15.6V176z" fill="url(#accent)"/>
+  <path d="M232 204l80 47-80 47v-94z" fill="#ffffff" fill-opacity="0.22"/>
 </svg>
