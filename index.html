@@ -47,10 +47,15 @@
                 </div>
             </div>
 
-            <button id="authorize-button" class="btn-primary" disabled>
-                <span id="button-spinner" class="spinner"></span>
-                <span id="button-text">Inicializando Google...</span>
-            </button>
+            <div style="display:flex;flex-direction:column;gap:10px;align-items:center;">
+                <button id="authorize-button" class="btn-primary" style="width:100%;" disabled>
+                    <span id="button-spinner" class="spinner"></span>
+                    <span id="button-text">Inicializando Google...</span>
+                </button>
+                <button id="login-device-only-btn" class="btn-secondary hidden" style="width:100%;">
+                    <span>Ouvir músicas do celular (offline)</span>
+                </button>
+            </div>
         </div>
     </section>
 
@@ -73,6 +78,11 @@
                 <button class="nav-btn" data-view="browser">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
                     <span>Explorar Drive</span>
+                </button>
+                <button id="nav-device-btn" class="nav-btn hidden" data-view="device">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
+                    <span>No Celular</span>
+                    <span id="nav-device-count" class="nav-badge">0</span>
                 </button>
                 <button class="nav-btn" data-view="search">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
@@ -126,6 +136,7 @@
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
                         <span id="sleep-status-text"></span>
                     </button>
+                    <button id="topbar-queue-btn" class="btn-secondary" title="Fila de reprodução">Fila</button>
                     <button id="topbar-eq-btn" class="btn-secondary" title="Equalizador (E)">EQ</button>
                     <button id="sign-out-button" class="btn-secondary btn-danger">Sair</button>
                 </div>
@@ -153,6 +164,15 @@
                             <div class="quick-card-meta">
                                 <div class="quick-card-title">Meu Google Drive</div>
                                 <div class="quick-card-sub">Navegar pelas pastas</div>
+                            </div>
+                        </button>
+                        <button id="home-device-card" class="quick-card hidden" data-jump="device">
+                            <div class="quick-card-art amber">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
+                            </div>
+                            <div class="quick-card-meta">
+                                <div class="quick-card-title">Músicas no Celular</div>
+                                <div id="home-device-sub" class="quick-card-sub">Biblioteca local do aparelho</div>
                             </div>
                         </button>
                         <button class="quick-card" data-jump="favorites">
@@ -256,6 +276,56 @@
                     </div>
                 </section>
 
+                <!-- VIEW: DEVICE AUDIO (MÚSICAS NO CELULAR) -->
+                <section id="view-device" class="view-panel hidden">
+                    <div class="collection-hero">
+                        <div class="hero-artwork" style="background:linear-gradient(135deg,#f59e0b,#78350f);">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
+                        </div>
+                        <div class="hero-info">
+                            <div class="hero-kicker">Armazenamento Local</div>
+                            <h2 class="hero-title">Músicas no Celular</h2>
+                            <div id="device-stats" class="hero-stats">Verificando arquivos no aparelho...</div>
+                            <div id="device-actions" class="hero-actions hidden">
+                                <button id="play-device-all-btn" class="btn-primary">
+                                    <svg viewBox="0 0 24 24" fill="currentColor" width="16" height="16"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+                                    <span>Tocar tudo</span>
+                                </button>
+                                <button id="shuffle-device-btn" class="btn-secondary">Aleatório</button>
+                                <button id="refresh-device-btn" class="btn-secondary">Atualizar</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div id="device-permission-box" class="state-box hidden">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="5" y="2" width="14" height="20" rx="2"/><path d="M12 18h.01"/></svg>
+                        <h3>Permitir acesso às músicas do aparelho</h3>
+                        <p style="margin-bottom:18px;">Conceda permissão de leitura de áudio para listar e tocar músicas salvas no seu celular separadamente do Google Drive.</p>
+                        <button id="grant-device-audio-btn" class="btn-primary">Permitir acesso aos áudios</button>
+                    </div>
+
+                    <div id="device-toolbar" class="list-toolbar hidden">
+                        <div class="search-input-wrap">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
+                            <input id="device-filter-input" type="search" class="input-field" placeholder="Filtrar músicas do celular...">
+                        </div>
+                        <select id="device-sort-select" class="select-field" aria-label="Ordenar músicas do celular">
+                            <option value="title-asc">Título (A → Z)</option>
+                            <option value="artist-asc">Artista (A → Z)</option>
+                            <option value="recent-desc">Mais recentes</option>
+                        </select>
+                    </div>
+
+                    <div id="device-folders-chips" class="preset-chips hidden"></div>
+                    <ul id="device-tracks-list" class="track-list"></ul>
+
+                    <div id="device-empty" class="state-box hidden">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+                        <h3>Nenhuma música encontrada</h3>
+                        <p>Não encontramos arquivos de áudio compatíveis neste filtro ou pasta do aparelho.</p>
+                    </div>
+                </section>
+
                 <!-- VIEW: GLOBAL SEARCH -->
                 <section id="view-search" class="view-panel hidden">
                     <h2 class="greeting-title">Buscar no Google Drive</h2>
@@ -339,7 +409,9 @@
                         <div class="hero-kicker" style="margin-bottom:8px;">Tocando agora</div>
                         <ul id="now-playing-list" class="track-list" style="margin-bottom:22px;"></ul>
                         <div class="hero-kicker" style="margin-bottom:8px;">Próximas (arraste ou use as setas para reordenar)</div>
-                        <ul id="up-next-list" class="track-list"></ul>
+                        <ul id="up-next-list" class="track-list" style="margin-bottom:22px;"></ul>
+                        <div id="queue-prev-header" class="hero-kicker hidden" style="margin-bottom:8px;">Anteriores na lista</div>
+                        <ul id="prev-in-queue-list" class="track-list"></ul>
                     </div>
                     <div id="empty-queue" class="state-box">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/></svg>
@@ -360,6 +432,10 @@
         <button class="mobile-nav-btn" data-view="browser">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
             <span>Drive</span>
+        </button>
+        <button id="mobile-nav-device-btn" class="mobile-nav-btn hidden" data-view="device">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
+            <span>Celular</span>
         </button>
         <button class="mobile-nav-btn" data-view="search">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
@@ -442,12 +518,16 @@
     <section id="fullscreen-player-view" class="fullscreen-stage hidden">
         <div class="fs-topbar">
             <span id="fs-album-label" class="fs-context-label">Tocando do Google Drive</span>
+            <div class="fs-mobile-tabs" role="tablist" aria-label="Alternar player e fila">
+                <button id="fs-tab-player" type="button" class="fs-tab-btn active" role="tab" aria-selected="true">Tocando</button>
+                <button id="fs-tab-queue" type="button" class="fs-tab-btn" role="tab" aria-selected="false">Fila (<span id="fs-tab-queue-count">0</span>)</button>
+            </div>
             <button id="collapse-player-button" class="ctrl-btn" title="Minimizar (Esc)">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="6 9 12 15 18 9"/></svg>
             </button>
         </div>
 
-        <div class="fs-body">
+        <div id="fs-body" class="fs-body">
             <div class="fs-left">
                 <div class="fs-artwork">
                     <img id="fs-artwork-img" class="hidden" alt="Capa do álbum">
@@ -506,7 +586,9 @@
                     <div class="hero-kicker" style="margin-bottom:6px;">Tocando agora</div>
                     <ul id="fullscreen-now-playing-list" class="track-list" style="margin-bottom:16px;"></ul>
                     <div class="hero-kicker" style="margin-bottom:6px;">A seguir</div>
-                    <ul id="fullscreen-up-next-list" class="track-list"></ul>
+                    <ul id="fullscreen-up-next-list" class="track-list" style="margin-bottom:16px;"></ul>
+                    <div id="fs-queue-prev-header" class="hero-kicker hidden" style="margin-bottom:6px;">Anteriores na lista</div>
+                    <ul id="fullscreen-prev-in-queue-list" class="track-list"></ul>
                 </div>
             </div>
         </div>

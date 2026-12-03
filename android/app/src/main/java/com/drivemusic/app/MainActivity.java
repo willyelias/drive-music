@@ -3,6 +3,7 @@ package com.drivemusic.app;
 import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.content.ContentUris;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
@@ -12,6 +13,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Message;
+import android.provider.MediaStore;
 import android.provider.OpenableColumns;
 import android.view.View;
 import android.view.Window;
@@ -27,6 +29,7 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.File;
@@ -45,8 +48,10 @@ public class MainActivity extends Activity {
     private static final String APP_HOST = "dashing-treacle-c15e25.netlify.app";
     private static final String APP_URL = "https://" + APP_HOST + "/";
     private static final String LOCAL_AUDIO_PREFIX = "/__local_audio__/";
+    private static final String DEVICE_AUDIO_PREFIX = "/__device_audio__/";
     private static final long MAX_LOCAL_AUDIO_BYTES = 150L * 1024L * 1024L;
     private static final int REQ_POST_NOTIFICATIONS = 4001;
+    private static final int REQ_READ_AUDIO = 4002;
 
     private static WeakReference<MainActivity> activeInstance = new WeakReference<>(null);
 
@@ -110,6 +115,117 @@ public class MainActivity extends Activity {
                 requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_POST_NOTIFICATIONS);
             }
         }
+    }
+
+    private String getDeviceAudioPermissionName() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            return Manifest.permission.READ_MEDIA_AUDIO;
+        }
+        return Manifest.permission.READ_EXTERNAL_STORAGE;
+    }
+
+    private boolean isDeviceAudioPermissionGranted() {
+        return checkSelfPermission(getDeviceAudioPermissionName()) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_READ_AUDIO && mainWebView != null) {
+            boolean granted = grantResults != null && grantResults.length > 0
+                    && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+            mainWebView.evaluateJavascript(
+                    "window.dispatchEvent(new CustomEvent('drivemusic:device-permission', { detail: { granted: " + granted + " } }));",
+                    null
+            );
+        }
+    }
+
+    private String queryDeviceAudioJson() {
+        if (!isDeviceAudioPermissionGranted()) {
+            return "[]";
+        }
+        JSONArray results = new JSONArray();
+        Uri collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI;
+        String[] projection = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                ? new String[]{
+                        MediaStore.Audio.Media._ID,
+                        MediaStore.Audio.Media.DISPLAY_NAME,
+                        MediaStore.Audio.Media.TITLE,
+                        MediaStore.Audio.Media.ARTIST,
+                        MediaStore.Audio.Media.ALBUM,
+                        MediaStore.Audio.Media.DURATION,
+                        MediaStore.Audio.Media.SIZE,
+                        MediaStore.Audio.Media.MIME_TYPE,
+                        MediaStore.Audio.Media.BUCKET_DISPLAY_NAME,
+                        MediaStore.Audio.Media.DATE_ADDED
+                }
+                : new String[]{
+                        MediaStore.Audio.Media._ID,
+                        MediaStore.Audio.Media.DISPLAY_NAME,
+                        MediaStore.Audio.Media.TITLE,
+                        MediaStore.Audio.Media.ARTIST,
+                        MediaStore.Audio.Media.ALBUM,
+                        MediaStore.Audio.Media.DURATION,
+                        MediaStore.Audio.Media.SIZE,
+                        MediaStore.Audio.Media.MIME_TYPE,
+                        MediaStore.Audio.Media.DATE_ADDED
+                };
+
+        String selection = "(" + MediaStore.Audio.Media.IS_MUSIC + " != 0 OR " + MediaStore.Audio.Media.DURATION + " >= 10000) AND " + MediaStore.Audio.Media.SIZE + " > 0";
+        String sortOrder = MediaStore.Audio.Media.TITLE + " ASC";
+
+        try (Cursor cursor = getContentResolver().query(collection, projection, selection, null, sortOrder)) {
+            if (cursor != null) {
+                int idCol = cursor.getColumnIndex(MediaStore.Audio.Media._ID);
+                int nameCol = cursor.getColumnIndex(MediaStore.Audio.Media.DISPLAY_NAME);
+                int titleCol = cursor.getColumnIndex(MediaStore.Audio.Media.TITLE);
+                int artistCol = cursor.getColumnIndex(MediaStore.Audio.Media.ARTIST);
+                int albumCol = cursor.getColumnIndex(MediaStore.Audio.Media.ALBUM);
+                int durCol = cursor.getColumnIndex(MediaStore.Audio.Media.DURATION);
+                int sizeCol = cursor.getColumnIndex(MediaStore.Audio.Media.SIZE);
+                int mimeCol = cursor.getColumnIndex(MediaStore.Audio.Media.MIME_TYPE);
+                int bucketCol = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                        ? cursor.getColumnIndex(MediaStore.Audio.Media.BUCKET_DISPLAY_NAME)
+                        : -1;
+                int dateCol = cursor.getColumnIndex(MediaStore.Audio.Media.DATE_ADDED);
+
+                int count = 0;
+                while (cursor.moveToNext() && count < 1500) {
+                    long mediaId = idCol >= 0 ? cursor.getLong(idCol) : -1L;
+                    if (mediaId < 0) continue;
+
+                    String displayName = (nameCol >= 0 && !cursor.isNull(nameCol)) ? cursor.getString(nameCol) : ("Audio_" + mediaId + ".mp3");
+                    String title = (titleCol >= 0 && !cursor.isNull(titleCol)) ? cursor.getString(titleCol) : "";
+                    String artist = (artistCol >= 0 && !cursor.isNull(artistCol)) ? cursor.getString(artistCol) : "";
+                    if ("<unknown>".equalsIgnoreCase(artist)) artist = "";
+                    String album = (albumCol >= 0 && !cursor.isNull(albumCol)) ? cursor.getString(albumCol) : "";
+                    if ("<unknown>".equalsIgnoreCase(album)) album = "";
+                    long durationMs = (durCol >= 0 && !cursor.isNull(durCol)) ? cursor.getLong(durCol) : 0L;
+                    long size = (sizeCol >= 0 && !cursor.isNull(sizeCol)) ? cursor.getLong(sizeCol) : 0L;
+                    String mime = (mimeCol >= 0 && !cursor.isNull(mimeCol)) ? cursor.getString(mimeCol) : "audio/mpeg";
+                    String bucket = (bucketCol >= 0 && !cursor.isNull(bucketCol)) ? cursor.getString(bucketCol) : "Armazenamento";
+                    long dateAdded = (dateCol >= 0 && !cursor.isNull(dateCol)) ? cursor.getLong(dateCol) : 0L;
+
+                    JSONObject item = new JSONObject();
+                    item.put("id", "device_" + mediaId);
+                    item.put("name", displayName);
+                    item.put("title", title);
+                    item.put("artist", artist);
+                    item.put("album", album);
+                    item.put("durationMs", durationMs);
+                    item.put("size", size);
+                    item.put("mimeType", (mime != null && !mime.isEmpty()) ? mime : "audio/mpeg");
+                    item.put("folderName", (bucket != null && !bucket.isEmpty()) ? bucket : "Armazenamento");
+                    item.put("dateAdded", dateAdded);
+                    item.put("localUrl", DEVICE_AUDIO_PREFIX + mediaId);
+                    results.put(item);
+                    count++;
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return results.toString();
     }
 
     public static void dispatchMediaCommand(String action, long value) {
@@ -295,6 +411,30 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public boolean hasDeviceAudioPermission() {
+            return isDeviceAudioPermissionGranted();
+        }
+
+        @JavascriptInterface
+        public void requestDeviceAudioPermission() {
+            runOnUiThread(() -> {
+                if (!isDeviceAudioPermissionGranted()) {
+                    requestPermissions(new String[]{getDeviceAudioPermissionName()}, REQ_READ_AUDIO);
+                } else if (mainWebView != null) {
+                    mainWebView.evaluateJavascript(
+                            "window.dispatchEvent(new CustomEvent('drivemusic:device-permission', { detail: { granted: true } }));",
+                            null
+                    );
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public String listDeviceAudio() {
+            return queryDeviceAudioJson();
+        }
+
+        @JavascriptInterface
         public void updateMediaState(
                 String title,
                 String artist,
@@ -399,6 +539,28 @@ public class MainActivity extends Activity {
                 String path = uri.getPath();
                 if (path == null || path.isEmpty() || "/".equals(path)) {
                     path = "/index.html";
+                }
+
+                // Serve áudios da biblioteca local do celular (MediaStore) via mesmo domínio
+                if (path.startsWith(DEVICE_AUDIO_PREFIX)) {
+                    String idStr = path.substring(DEVICE_AUDIO_PREFIX.length());
+                    if (idStr.matches("^[0-9]+$") && isDeviceAudioPermissionGranted()) {
+                        try {
+                            long mediaId = Long.parseLong(idStr);
+                            Uri audioUri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, mediaId);
+                            String mimeType = getContentResolver().getType(audioUri);
+                            if (mimeType == null || mimeType.isEmpty()) mimeType = "audio/mpeg";
+                            InputStream input = getContentResolver().openInputStream(audioUri);
+                            if (input != null) {
+                                Map<String, String> headers = new HashMap<>();
+                                headers.put("Cache-Control", "no-store");
+                                return new WebResourceResponse(mimeType, null, 200, "OK", headers, input);
+                            }
+                        } catch (Exception ignored) {
+                            return null;
+                        }
+                    }
+                    return null;
                 }
 
                 // Serve áudio compartilhado do WhatsApp / aparelho via mesmo domínio (seguro)

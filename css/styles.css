@@ -231,6 +231,7 @@ button:disabled {
     display: grid;
     grid-template-columns: var(--sidebar-width) 1fr;
     height: 100vh;
+    height: 100dvh;
     width: 100vw;
     overflow: hidden;
     background: var(--bg-base);
@@ -1294,8 +1295,33 @@ button:disabled {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    margin-bottom: 16px;
+    gap: 10px;
+    margin-bottom: 14px;
     flex-shrink: 0;
+}
+
+.fs-mobile-tabs {
+    display: none;
+    align-items: center;
+    gap: 4px;
+    padding: 3px;
+    border-radius: var(--radius-full);
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid var(--border-subtle);
+}
+
+.fs-tab-btn {
+    padding: 6px 14px;
+    border-radius: var(--radius-full);
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--text-secondary);
+    transition: background 0.15s ease, color 0.15s ease;
+}
+
+.fs-tab-btn.active {
+    background: rgba(255, 255, 255, 0.18);
+    color: #fff;
 }
 
 .fs-context-label {
@@ -1739,7 +1765,11 @@ button:disabled {
     }
 
     .view-scroll {
-        padding: 18px 14px 32px;
+        padding: 18px 14px 110px;
+    }
+
+    .app-shell.has-player .view-scroll {
+        padding-bottom: 132px;
     }
 
     .greeting-title { font-size: 24px; }
@@ -1784,12 +1814,13 @@ button:disabled {
         background: rgba(9, 9, 11, 0.96);
         backdrop-filter: blur(18px);
         border-top: 1px solid var(--border-subtle);
-        display: grid;
-        grid-template-columns: repeat(4, 1fr);
+        display: flex;
+        align-items: stretch;
         z-index: 45;
     }
 
     .mobile-nav-btn {
+        flex: 1;
         display: flex;
         flex-direction: column;
         align-items: center;
@@ -1803,15 +1834,44 @@ button:disabled {
     .mobile-nav-btn svg { width: 21px; height: 21px; }
     .mobile-nav-btn.active { color: var(--accent); }
 
-    .fs-body {
-        grid-template-columns: 1fr;
-        overflow-y: auto;
-        align-items: start;
-        gap: 20px;
+    .fs-topbar .fs-context-label {
+        display: none;
     }
 
-    .fs-right {
-        max-height: 45vh;
+    .fs-mobile-tabs {
+        display: inline-flex;
+    }
+
+    .fs-body {
+        display: flex;
+        flex-direction: column;
+        flex: 1;
+        min-height: 0;
+        overflow: hidden;
+        gap: 0;
+    }
+
+    .fs-body .fs-left {
+        flex: 1;
+        overflow-y: auto;
+        justify-content: center;
+        padding: 4px 0 12px;
+    }
+
+    .fs-body .fs-right {
+        display: none;
+    }
+
+    .fs-body.show-queue .fs-left {
+        display: none;
+    }
+
+    .fs-body.show-queue .fs-right {
+        display: flex;
+        flex: 1;
+        height: 100%;
+        max-height: none;
+        min-height: 0;
     }
 
     .eq-sliders-grid {

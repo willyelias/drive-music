@@ -36,6 +36,13 @@ const state = {
     folderFilter: '',
     folderSort: 'name-asc',
 
+    // Biblioteca local do celular (separada do Drive)
+    deviceTracks: [],
+    deviceFilter: '',
+    deviceSort: 'title-asc',
+    deviceFolder: 'all',
+    deviceLoaded: false,
+
     // Fila e Reprodução
     originalQueue: [],
     queue: [],
@@ -121,9 +128,13 @@ function getDisplayMeta(track) {
     };
 }
 
+function isLocalNativeUrl(url) {
+    return typeof url === 'string' && (url.startsWith('/__local_audio__/') || url.startsWith('/__device_audio__/'));
+}
+
 function isSupportedAudio(item) {
     if (!item) return false;
-    if (item.localUrl && typeof item.localUrl === 'string' && item.localUrl.startsWith('/__local_audio__/')) {
+    if (isLocalNativeUrl(item.localUrl)) {
         return true;
     }
     return Boolean(item.mimeType && SUPPORTED_AUDIO_TYPES.includes(item.mimeType));
@@ -150,10 +161,16 @@ function setGreeting() {
 }
 
 function navigateTo(view, playlistId = null) {
+    if ((view === 'browser' || view === 'search') && !DriveAPI.isAuthenticated()) {
+        showToast('Conecte sua conta Google para acessar o Drive.');
+        dom.loginScreen.classList.remove('hidden');
+        return;
+    }
+
     state.view = view;
     state.activePlaylistId = playlistId;
 
-    const views = ['home', 'browser', 'search', 'favorites', 'playlist', 'queue'];
+    const views = ['home', 'browser', 'device', 'search', 'favorites', 'playlist', 'queue'];
     views.forEach((v) => {
         const el = document.getElementById(`view-${v}`);
         if (el) el.classList.toggle('hidden', v !== view);
@@ -170,6 +187,7 @@ function navigateTo(view, playlistId = null) {
     const titles = {
         home: 'Início',
         browser: state.folderPath.length ? state.folderPath[state.folderPath.length - 1].name : 'Explorar Drive',
+        device: 'Músicas no Celular',
         search: 'Buscar no Drive',
         favorites: 'Músicas Curtidas',
         queue: 'Fila de Reprodução',
@@ -179,6 +197,7 @@ function navigateTo(view, playlistId = null) {
 
     if (view === 'home') renderHomeView();
     else if (view === 'browser' && state.folderPath.length === 0) loadDriveFolder('root', 'Meu Drive');
+    else if (view === 'device') loadDeviceMusic();
     else if (view === 'favorites') renderFavoritesView();
     else if (view === 'playlist' && playlistId) renderPlaylistDetail(playlistId);
     else if (view === 'queue') renderAllQueues();
@@ -345,9 +364,132 @@ function syncPlayerFavoriteButton() {
 function refreshCurrentViewList() {
     if (state.view === 'home') renderHomeView();
     else if (state.view === 'browser') renderBrowserContents();
+    else if (state.view === 'device') renderDeviceMusic();
     else if (state.view === 'favorites') renderFavoritesView();
     else if (state.view === 'playlist' && state.activePlaylistId) renderPlaylistDetail(state.activePlaylistId);
     else if (state.view === 'queue') renderAllQueues();
+}
+
+// =========================================================================
+// MÚSICAS NO CELULAR (MEDIASTORE ANDROID — SEPARADO DO GOOGLE DRIVE)
+// =========================================================================
+function hasNativeDeviceAudioSupport() {
+    return Boolean(
+        window.DriveMusicNative
+        && typeof window.DriveMusicNative.hasDeviceAudioPermission === 'function'
+        && typeof window.DriveMusicNative.listDeviceAudio === 'function'
+    );
+}
+
+function enableDeviceAudioEntryPoints() {
+    if (!hasNativeDeviceAudioSupport()) return;
+    dom.loginDeviceOnlyBtn.classList.remove('hidden');
+    dom.navDeviceBtn.classList.remove('hidden');
+    dom.mobileNavDeviceBtn.classList.remove('hidden');
+    dom.homeDeviceCard.classList.remove('hidden');
+}
+
+function loadDeviceMusic(forceReload = false) {
+    if (!hasNativeDeviceAudioSupport()) {
+        dom.deviceStats.textContent = 'Disponível no aplicativo Android.';
+        dom.deviceEmpty.classList.remove('hidden');
+        return;
+    }
+
+    const granted = window.DriveMusicNative.hasDeviceAudioPermission();
+    if (!granted) {
+        dom.devicePermissionBox.classList.remove('hidden');
+        dom.deviceActions.classList.add('hidden');
+        dom.deviceToolbar.classList.add('hidden');
+        dom.deviceFoldersChips.classList.add('hidden');
+        dom.deviceTracksList.innerHTML = '';
+        dom.deviceEmpty.classList.add('hidden');
+        dom.deviceStats.textContent = 'Permissão necessária para listar músicas do aparelho';
+        return;
+    }
+
+    dom.devicePermissionBox.classList.add('hidden');
+
+    if (!state.deviceLoaded || forceReload) {
+        try {
+            const raw = window.DriveMusicNative.listDeviceAudio();
+            const parsed = JSON.parse(raw || '[]');
+            state.deviceTracks = Array.isArray(parsed) ? parsed : [];
+            state.deviceLoaded = true;
+        } catch {
+            state.deviceTracks = [];
+            showToast('Erro ao ler músicas do aparelho.');
+        }
+    }
+
+    dom.navDeviceCount.textContent = String(state.deviceTracks.length);
+    dom.homeDeviceSub.textContent = `${state.deviceTracks.length} ${state.deviceTracks.length === 1 ? 'música no aparelho' : 'músicas no aparelho'}`;
+    renderDeviceMusic();
+}
+
+function getFilteredDeviceTracks() {
+    const term = state.deviceFilter.trim().toLowerCase();
+    let list = state.deviceTracks.filter((t) => {
+        if (state.deviceFolder !== 'all' && (t.folderName || 'Armazenamento') !== state.deviceFolder) {
+            return false;
+        }
+        if (!term) return true;
+        const hay = `${t.title || ''} ${t.artist || ''} ${t.album || ''} ${t.name || ''} ${t.folderName || ''}`.toLowerCase();
+        return hay.includes(term);
+    });
+
+    if (state.deviceSort === 'title-asc') {
+        list.sort((a, b) => getDisplayMeta(a).title.localeCompare(getDisplayMeta(b).title, 'pt-BR', { numeric: true }));
+    } else if (state.deviceSort === 'artist-asc') {
+        list.sort((a, b) => getDisplayMeta(a).artist.localeCompare(getDisplayMeta(b).artist, 'pt-BR', { numeric: true }));
+    } else if (state.deviceSort === 'recent-desc') {
+        list.sort((a, b) => (Number(b.dateAdded) || 0) - (Number(a.dateAdded) || 0));
+    }
+    return list;
+}
+
+function renderDeviceMusic() {
+    const total = state.deviceTracks.length;
+    dom.deviceActions.classList.toggle('hidden', total === 0);
+    dom.deviceToolbar.classList.toggle('hidden', total === 0);
+
+    // Pastas do aparelho em chips filtráveis
+    const folderCounts = new Map();
+    state.deviceTracks.forEach((t) => {
+        const f = t.folderName || 'Armazenamento';
+        folderCounts.set(f, (folderCounts.get(f) || 0) + 1);
+    });
+
+    dom.deviceFoldersChips.innerHTML = '';
+    if (folderCounts.size > 1) {
+        dom.deviceFoldersChips.classList.remove('hidden');
+        const addChip = (key, label) => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = `chip-btn ${state.deviceFolder === key ? 'active' : ''}`;
+            btn.textContent = label;
+            btn.addEventListener('click', () => {
+                state.deviceFolder = key;
+                renderDeviceMusic();
+            });
+            dom.deviceFoldersChips.appendChild(btn);
+        };
+        addChip('all', `Todas (${total})`);
+        [...folderCounts.entries()]
+            .sort((a, b) => b[1] - a[1])
+            .forEach(([folder, count]) => addChip(folder, `${folder} (${count})`));
+    } else {
+        dom.deviceFoldersChips.classList.add('hidden');
+    }
+
+    const filtered = getFilteredDeviceTracks();
+    dom.deviceStats.textContent = `${filtered.length} ${filtered.length === 1 ? 'música' : 'músicas'} no armazenamento local`;
+
+    dom.deviceTracksList.innerHTML = '';
+    dom.deviceEmpty.classList.toggle('hidden', filtered.length > 0);
+    filtered.forEach((track, idx) => {
+        dom.deviceTracksList.appendChild(buildTrackRow(track, idx, filtered));
+    });
 }
 
 // =========================================================================
@@ -733,7 +875,8 @@ async function playTrackAtIndex(index, seekToSeconds = 0) {
     refreshCurrentViewList();
 
     try {
-        const isLocalTrack = Boolean(track.localUrl && track.localUrl.startsWith('/__local_audio__/'));
+        const isLocalTrack = isLocalNativeUrl(track.localUrl);
+        const isVolatileShare = Boolean(track.localUrl && track.localUrl.startsWith('/__local_audio__/'));
         let cached;
         if (isLocalTrack) {
             const resp = await fetch(track.localUrl);
@@ -771,16 +914,16 @@ async function playTrackAtIndex(index, seekToSeconds = 0) {
         }
         if (loadId !== state.trackLoadSeq) return;
 
-        // Enriquece objeto da faixa na fila
-        track.title = meta.title;
-        track.artist = meta.artist;
-        track.album = meta.album;
+        // Enriquece objeto da faixa na fila (mantém título/artista do MediaStore se o ID3 estiver vazio)
+        track.title = meta.title || track.title;
+        track.artist = meta.artist || track.artist;
+        track.album = meta.album || track.album;
 
         const finalArtwork = meta.coverUrl || (!isLocalTrack ? state.currentFolderCoverUrl : null) || null;
         updateNowPlayingUI({
-            title: meta.title,
-            artist: meta.artist,
-            album: meta.album,
+            title: track.title,
+            artist: track.artist,
+            album: track.album,
             artworkUrl: finalArtwork
         });
 
@@ -792,9 +935,9 @@ async function playTrackAtIndex(index, seekToSeconds = 0) {
 
         // Media Session API (Tela de bloqueio, fone Bluetooth, notificações)
         engine.updateMediaSessionMetadata({
-            title: meta.title,
-            artist: meta.artist,
-            album: meta.album,
+            title: track.title,
+            artist: track.artist,
+            album: track.album,
             artworkUrl: finalArtwork
         });
 
@@ -804,9 +947,11 @@ async function playTrackAtIndex(index, seekToSeconds = 0) {
             syncNativeMediaBar(true);
         }
 
-        // Histórico recente + Prefetch silencioso da próxima faixa (apenas faixas do Drive)
-        if (!isLocalTrack) {
+        // Histórico recente + Prefetch silencioso da próxima faixa
+        if (!isVolatileShare) {
             Store.addRecent(track);
+        }
+        if (!isLocalTrack) {
             prefetchNextTrack();
         }
         renderAllQueues();
@@ -1012,30 +1157,49 @@ function removeQueueItem(index) {
 
 function renderAllQueues() {
     dom.fsQueueCount.textContent = `${state.queue.length} ${state.queue.length === 1 ? 'faixa' : 'faixas'}`;
-    renderQueueContainer(dom.nowPlayingList, dom.upNextList, dom.queueContent, dom.emptyQueue);
-    renderQueueContainer(dom.fullscreenNowPlayingList, dom.fullscreenUpNextList, null, null);
+    if (dom.fsTabQueueCount) dom.fsTabQueueCount.textContent = String(state.queue.length);
+    renderQueueContainer(
+        dom.nowPlayingList,
+        dom.upNextList,
+        dom.prevInQueueList,
+        dom.queuePrevHeader,
+        dom.queueContent,
+        dom.emptyQueue
+    );
+    renderQueueContainer(
+        dom.fullscreenNowPlayingList,
+        dom.fullscreenUpNextList,
+        dom.fullscreenPrevInQueueList,
+        dom.fsQueuePrevHeader,
+        null,
+        null
+    );
 
     const hasItems = state.queue.length > 0;
     dom.clearQueueBtn.classList.toggle('hidden', !hasItems);
     dom.saveQueuePlaylistBtn.classList.toggle('hidden', !hasItems);
 }
 
-function renderQueueContainer(nowEl, nextEl, contentWrapper, emptyEl) {
+function renderQueueContainer(nowEl, nextEl, prevEl, prevHeaderEl, contentWrapper, emptyEl) {
     nowEl.innerHTML = '';
     nextEl.innerHTML = '';
+    if (prevEl) prevEl.innerHTML = '';
 
     const isEmpty = state.queue.length === 0;
     if (contentWrapper && emptyEl) {
         contentWrapper.classList.toggle('hidden', isEmpty);
         emptyEl.classList.toggle('hidden', !isEmpty);
     }
+    if (prevHeaderEl) prevHeaderEl.classList.add('hidden');
     if (isEmpty) return;
 
     let draggedIndex = null;
+    let hasPrevItems = false;
 
     state.queue.forEach((track, idx) => {
-        if (idx < state.currentIndex) return;
         const isNow = idx === state.currentIndex;
+        const isPrev = idx < state.currentIndex;
+        const isNext = idx > state.currentIndex;
         const meta = getDisplayMeta(track);
 
         const li = document.createElement('li');
@@ -1044,7 +1208,7 @@ function renderQueueContainer(nowEl, nextEl, contentWrapper, emptyEl) {
         // Drag handle (somente para próximas faixas)
         const handle = document.createElement('div');
         handle.className = 'drag-handle';
-        if (!isNow) {
+        if (isNext) {
             li.draggable = true;
             handle.innerHTML = ICONS.grip;
             li.addEventListener('dragstart', () => { draggedIndex = idx; });
@@ -1061,15 +1225,18 @@ function renderQueueContainer(nowEl, nextEl, contentWrapper, emptyEl) {
                 }
                 draggedIndex = null;
             });
-        } else {
+        } else if (isNow) {
             const eq = document.createElement('div');
             eq.className = 'eq-bars-mini';
             eq.innerHTML = '<span></span><span></span><span></span>';
             handle.appendChild(eq);
+        } else {
+            handle.textContent = String(idx + 1);
+            handle.style.fontSize = '11px';
         }
         li.appendChild(handle);
 
-        // Info clicável para pular para a música
+        // Info clicável para pular para qualquer música da lista
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'track-play-trigger';
@@ -1089,7 +1256,7 @@ function renderQueueContainer(nowEl, nextEl, contentWrapper, emptyEl) {
         // Controles de reordenação e remoção
         const actions = document.createElement('div');
         actions.className = 'queue-row-actions';
-        if (!isNow) {
+        if (isNext) {
             if (idx > state.currentIndex + 1) {
                 const upBtn = document.createElement('button');
                 upBtn.type = 'button';
@@ -1115,12 +1282,30 @@ function renderQueueContainer(nowEl, nextEl, contentWrapper, emptyEl) {
             rmBtn.innerHTML = ICONS.close;
             rmBtn.addEventListener('click', () => removeQueueItem(idx));
             actions.appendChild(rmBtn);
+        } else if (isPrev) {
+            const rmBtn = document.createElement('button');
+            rmBtn.type = 'button';
+            rmBtn.className = 'icon-btn-sm';
+            rmBtn.title = 'Remover da lista';
+            rmBtn.innerHTML = ICONS.close;
+            rmBtn.addEventListener('click', () => removeQueueItem(idx));
+            actions.appendChild(rmBtn);
         }
         li.appendChild(actions);
 
-        if (isNow) nowEl.appendChild(li);
-        else nextEl.appendChild(li);
+        if (isNow) {
+            nowEl.appendChild(li);
+        } else if (isNext) {
+            nextEl.appendChild(li);
+        } else if (isPrev && prevEl) {
+            hasPrevItems = true;
+            prevEl.appendChild(li);
+        }
     });
+
+    if (prevHeaderEl) {
+        prevHeaderEl.classList.toggle('hidden', !hasPrevItems);
+    }
 }
 
 // =========================================================================
@@ -1416,6 +1601,24 @@ function syncSpeedUI() {
 }
 
 // --- Fullscreen & Visualizer ---
+function setFullscreenTab(tab) {
+    const showQueue = tab === 'queue';
+    if (dom.fsBody) dom.fsBody.classList.toggle('show-queue', showQueue);
+    if (dom.fsTabPlayer) {
+        dom.fsTabPlayer.classList.toggle('active', !showQueue);
+        dom.fsTabPlayer.setAttribute('aria-selected', String(!showQueue));
+    }
+    if (dom.fsTabQueue) {
+        dom.fsTabQueue.classList.toggle('active', showQueue);
+        dom.fsTabQueue.setAttribute('aria-selected', String(showQueue));
+    }
+    if (showQueue) {
+        renderAllQueues();
+    } else if (!dom.fullscreenPlayerView.classList.contains('hidden')) {
+        engine.startVisualizer();
+    }
+}
+
 function toggleFullscreenPlayer(forceState) {
     const shouldOpen = typeof forceState === 'boolean'
         ? forceState
@@ -1423,6 +1626,7 @@ function toggleFullscreenPlayer(forceState) {
 
     dom.fullscreenPlayerView.classList.toggle('hidden', !shouldOpen);
     if (shouldOpen) {
+        setFullscreenTab('player');
         renderAllQueues();
         engine.startVisualizer();
     } else {
@@ -1502,12 +1706,15 @@ function bindDOM() {
     Object.assign(dom, {
         loginScreen: g('login-screen'),
         authorizeButton: g('authorize-button'),
+        loginDeviceOnlyBtn: g('login-device-only-btn'),
         buttonSpinner: g('button-spinner'),
         buttonText: g('button-text'),
         appShell: g('app-shell'),
         mobileNav: g('mobile-nav'),
+        mobileNavDeviceBtn: g('mobile-nav-device-btn'),
         topbarTitle: g('topbar-title'),
         signOutButton: g('sign-out-button'),
+        topbarQueueBtn: g('topbar-queue-btn'),
         topbarEqBtn: g('topbar-eq-btn'),
         installPwaBtn: g('install-pwa-btn'),
         openShortcutsBtn: g('open-shortcuts-btn'),
@@ -1515,6 +1722,8 @@ function bindDOM() {
         sleepStatusText: g('sleep-status-text'),
 
         // Sidebar
+        navDeviceBtn: g('nav-device-btn'),
+        navDeviceCount: g('nav-device-count'),
         navFavoritesCount: g('nav-favorites-count'),
         navQueueCount: g('nav-queue-count'),
         sidebarCreatePlaylistBtn: g('sidebar-create-playlist-btn'),
@@ -1522,6 +1731,8 @@ function bindDOM() {
 
         // Home
         homeGreeting: g('home-greeting'),
+        homeDeviceCard: g('home-device-card'),
+        homeDeviceSub: g('home-device-sub'),
         homeFavSub: g('home-fav-sub'),
         homePlSub: g('home-pl-sub'),
         homeNewPlaylistCard: g('home-new-playlist-card'),
@@ -1550,6 +1761,21 @@ function bindDOM() {
         tracksSection: g('tracks-section'),
         fileList: g('file-list'),
         emptyFolder: g('empty-folder'),
+
+        // Device Audio (Celular)
+        deviceStats: g('device-stats'),
+        deviceActions: g('device-actions'),
+        playDeviceAllBtn: g('play-device-all-btn'),
+        shuffleDeviceBtn: g('shuffle-device-btn'),
+        refreshDeviceBtn: g('refresh-device-btn'),
+        devicePermissionBox: g('device-permission-box'),
+        grantDeviceAudioBtn: g('grant-device-audio-btn'),
+        deviceToolbar: g('device-toolbar'),
+        deviceFilterInput: g('device-filter-input'),
+        deviceSortSelect: g('device-sort-select'),
+        deviceFoldersChips: g('device-folders-chips'),
+        deviceTracksList: g('device-tracks-list'),
+        deviceEmpty: g('device-empty'),
 
         // Search
         globalSearchInput: g('global-search-input'),
@@ -1580,6 +1806,8 @@ function bindDOM() {
         queueContent: g('queue-content'),
         nowPlayingList: g('now-playing-list'),
         upNextList: g('up-next-list'),
+        queuePrevHeader: g('queue-prev-header'),
+        prevInQueueList: g('prev-in-queue-list'),
         emptyQueue: g('empty-queue'),
 
         // Bottom Player
@@ -1614,6 +1842,10 @@ function bindDOM() {
 
         // Fullscreen
         fullscreenPlayerView: g('fullscreen-player-view'),
+        fsBody: g('fs-body'),
+        fsTabPlayer: g('fs-tab-player'),
+        fsTabQueue: g('fs-tab-queue'),
+        fsTabQueueCount: g('fs-tab-queue-count'),
         collapsePlayerButton: g('collapse-player-button'),
         fsAlbumLabel: g('fs-album-label'),
         fsArtworkImg: g('fs-artwork-img'),
@@ -1639,6 +1871,8 @@ function bindDOM() {
         fsQueueCount: g('fs-queue-count'),
         fullscreenNowPlayingList: g('fullscreen-now-playing-list'),
         fullscreenUpNextList: g('fullscreen-up-next-list'),
+        fsQueuePrevHeader: g('fs-queue-prev-header'),
+        fullscreenPrevInQueueList: g('fullscreen-prev-in-queue-list'),
 
         // Modals
         eqEnabledToggle: g('eq-enabled-toggle'),
@@ -1670,6 +1904,50 @@ function attachListeners() {
             return;
         }
         DriveAPI.signOut();
+    });
+
+    // Entrar direto no modo Músicas do Celular (offline)
+    dom.loginDeviceOnlyBtn.addEventListener('click', () => {
+        dom.loginScreen.classList.add('hidden');
+        dom.appShell.classList.remove('hidden');
+        dom.mobileNav.classList.remove('hidden');
+        dom.signOutButton.textContent = 'Login Drive';
+        updateSidebarCounts();
+        navigateTo('device');
+    });
+
+    dom.topbarQueueBtn.addEventListener('click', () => navigateTo('queue'));
+    dom.fsTabPlayer.addEventListener('click', () => setFullscreenTab('player'));
+    dom.fsTabQueue.addEventListener('click', () => setFullscreenTab('queue'));
+
+    // Músicas do Celular (MediaStore)
+    dom.grantDeviceAudioBtn.addEventListener('click', () => {
+        if (hasNativeDeviceAudioSupport()) {
+            window.DriveMusicNative.requestDeviceAudioPermission();
+        }
+    });
+    dom.playDeviceAllBtn.addEventListener('click', () => {
+        const list = getFilteredDeviceTracks();
+        if (list.length) startQueuePlayback(list, 0, false);
+    });
+    dom.shuffleDeviceBtn.addEventListener('click', () => {
+        const list = getFilteredDeviceTracks();
+        if (list.length) {
+            startQueuePlayback(list, 0, true);
+            showToast('Tocando músicas do celular em modo aleatório');
+        }
+    });
+    dom.refreshDeviceBtn.addEventListener('click', () => {
+        loadDeviceMusic(true);
+        showToast('Biblioteca do celular atualizada');
+    });
+    dom.deviceFilterInput.addEventListener('input', () => {
+        state.deviceFilter = dom.deviceFilterInput.value;
+        renderDeviceMusic();
+    });
+    dom.deviceSortSelect.addEventListener('change', () => {
+        state.deviceSort = dom.deviceSortSelect.value;
+        renderDeviceMusic();
     });
 
     // Navegação Sidebar e Mobile
@@ -2025,6 +2303,15 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Escuta áudios abertos do WhatsApp / arquivos do celular e ações da barra de notificações
     window.__driveMusicMediaAction = handleNativeMediaAction;
+    enableDeviceAudioEntryPoints();
+    window.addEventListener('drivemusic:device-permission', (e) => {
+        if (e.detail && e.detail.granted) {
+            loadDeviceMusic(true);
+            showToast('Acesso às músicas do celular liberado!');
+        } else {
+            showToast('Permissão de áudio negada no aparelho.');
+        }
+    });
     window.addEventListener('drivemusic:local-audio', checkPendingLocalTrack);
     checkPendingLocalTrack();
 

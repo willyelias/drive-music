@@ -41,7 +41,7 @@ function writeJSON(key, value) {
 
 // Sanitiza metadados mínimos de uma faixa antes de persistir
 function serializeTrack(track) {
-    return {
+    const serialized = {
         id: String(track.id || ''),
         name: String(track.name || 'Faixa desconhecida'),
         mimeType: String(track.mimeType || 'audio/mpeg'),
@@ -51,6 +51,10 @@ function serializeTrack(track) {
         artist: track.artist ? String(track.artist) : '',
         album: track.album ? String(track.album) : ''
     };
+    if (track.localUrl && typeof track.localUrl === 'string' && track.localUrl.startsWith('/__device_audio__/')) {
+        serialized.localUrl = track.localUrl;
+    }
+    return serialized;
 }
 
 export const Store = {
